@@ -1,0 +1,13 @@
+{
+  "intent": "Keep web server 10.0.0.100 reachable for legitimate users. No single source may send more than 3000 packets/s to it. Quarantine offenders for 60 s (block them, or redirect them to the honeypot).",
+  "protect": ["10.0.0.100"],
+  "max_pps_per_source": 3000,
+  "consecutive_polls": 2,
+  "entropy_threshold": 0.35,
+  "min_total_pps": 3000,
+  "action": "block",
+  "quarantine_s": 60,
+  "honeypot": "10.0.0.200",
+  "poll_interval_s": 0.5,
+  "whitelist": []
+}

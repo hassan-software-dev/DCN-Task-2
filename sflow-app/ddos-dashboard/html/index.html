@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SDN DDoS detection - live sFlow dashboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d232b; --muted:#66707c; --line:#e2e6eb;
+          --user:#1f5fa8; --att:#d1495b; --srv:#7b3fa0; --sw:#8a929c; --ok:#1d8a5b; --warn:#c77700; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; gap:16px; padding:12px 20px; background:var(--card); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:18px; font-weight:600; margin:0; }
+  header .sub { color:var(--muted); font-size:13px; }
+  .pills { margin-left:auto; display:flex; gap:8px; flex-wrap:wrap; }
+  .pill { padding:4px 10px; border-radius:999px; font-size:12.5px; border:1px solid var(--line); background:#fafbfc; white-space:nowrap; }
+  .pill.ok { color:var(--ok); border-color:#bfe3d2; background:#eef8f3; }
+  .pill.warn { color:var(--warn); border-color:#f2d6a6; background:#fdf6ea; }
+  .pill.bad { color:#fff; border-color:var(--att); background:var(--att); }
+  main { display:grid; grid-template-columns: minmax(0,1.35fr) minmax(0,1fr); gap:14px; padding:14px 20px 20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; min-width:0; }
+  .card h2 { font-size:14px; font-weight:600; margin:0 0 2px; }
+  .card .hint { color:var(--muted); font-size:12.5px; margin:0 0 8px; }
+  #map { width:100%; height:auto; display:block; }
+  canvas { width:100%; display:block; }
+  .legend { display:flex; gap:14px; flex-wrap:wrap; font-size:12.5px; color:var(--muted); margin-top:6px; }
+  .legend i { display:inline-block; width:12px; height:12px; border-radius:50%; margin-right:5px; vertical-align:-1px; }
+  .legend b { display:inline-block; width:22px; height:0; border-top:3px solid; margin-right:5px; vertical-align:3px; }
+  .legend b.dash { border-top-style:dashed; }
+  .legend b.dot { border-top-style:dotted; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:500; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:6px; font-size:12px; }
+  .tag.att { background:#fbe9ec; color:#9b2335; } .tag.user { background:#e8f0fa; color:#174a85; }
+  .tag.srv { background:#f2eaf8; color:#5b2d78; }
+  .left { min-width:0; }
+  .right { display:flex; flex-direction:column; gap:14px; min-width:0; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:14px; grid-column:1 / -1; }
+  .empty { color:var(--muted); font-style:italic; padding:6px 0; }
+  .big { font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin:4px 0 8px; }
+  .stats div span { display:block; color:var(--muted); font-size:12px; }
+  @media (max-width: 1100px) { main { grid-template-columns:1fr; } .two { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>SDN DDoS detection, live</h1>
+  <span class="sub" id="topoName">loading network…</span>
+  <div class="pills">
+    <span class="pill" id="pSflow">sFlow-RT …</span>
+    <span class="pill" id="pCap">capture detector …</span>
+    <span class="pill" id="pOnos">ONOS detector …</span>
+    <span class="pill" id="pAttack">no alert</span>
+  </div>
+</header>
+<main>
+  <div class="left">
+  <section class="card">
+    <h2>Network and live link load (sFlow)</h2>
+    <p class="hint" id="mapHint">Link colour and width show traffic on each link, from sFlow samples on every switch.</p>
+    <svg id="map" viewBox="0 0 1000 620" role="img" aria-label="Network map with live link load"></svg>
+    <div class="legend">
+      <span><i style="background:var(--srv)"></i>Web server / honeypot</span>
+      <span><i style="background:var(--user)"></i>Legitimate user</span>
+      <span><i style="background:var(--att)"></i>Attacker</span>
+      <span><i style="background:var(--sw)"></i>Switch</span>
+      <span><b style="border-color:#c8ced6"></b>idle</span>
+      <span><b style="border-color:#f0a43a"></b>busy</span>
+      <span><b style="border-color:#c0392b"></b>flooded</span>
+    </div>
+  </section>
+    <section class="card" style="margin-top:14px">
+      <h2>Alerts: attack connections</h2>
+      <p class="hint">Module 4 of the detector: connection, packets in the window, and the thresholds that fired.</p>
+      <table><thead><tr><th>Time</th><th>Detector</th><th>Connection</th><th class="num">Packets</th><th class="num">E</th><th class="num">δ</th><th class="num">S</th></tr></thead>
+      <tbody id="alerts"><tr><td colspan="7" class="empty">No alerts yet.</td></tr></tbody></table>
+    </section>
+  </div>
+  <div class="right">
+    <section class="card">
+      <h2>Source-IP entropy at the server switch</h2>
+      <p class="hint">Falls when a few sources send most of the packets. An alert needs E below the dynamic threshold δ.</p>
+      <div class="stats">
+        <div><span>Entropy E</span><b class="big" id="sE">–</b></div>
+        <div><span>Threshold δ</span><b class="big" id="sD">–</b></div>
+        <div><span>Connection limit S</span><b class="big" id="sS">–</b></div>
+        <div><span>Detector</span><b class="big" id="sPhase">–</b></div>
+      </div>
+      <canvas id="cEnt" height="230"></canvas>
+      <div class="legend">
+        <span><b style="border-color:#1f5fa8"></b>E, packet capture</span>
+        <span><b class="dash" style="border-color:#333"></b>δ threshold</span>
+        <span><b style="border-color:#2a9d8f"></b>E, ONOS flow stats</span>
+        <span><b class="dot" style="border-color:#e07a1f"></b>E, sFlow estimate</span>
+        <span><i style="background:#fbe0e4;border-radius:2px"></i>suspicious window</span>
+      </div>
+    </section>
+    <section class="card">
+      <h2>Packets per second reaching the web server, by source</h2>
+      <p class="hint">From sFlow samples (1-in-<span id="samp">64</span>), scaled back up.</p>
+      <canvas id="cSrc" height="230"></canvas>
+      <div class="legend" id="srcLegend"></div>
+    </section>
+    <section class="card">
+      <h2>Top talkers (sFlow)</h2>
+      <p class="hint">Busiest source → destination pairs in the whole network right now.</p>
+      <table><thead><tr><th>Source</th><th>Destination</th><th class="num">Packets/s</th></tr></thead>
+      <tbody id="talkers"><tr><td colspan="3" class="empty">Waiting for sFlow data…</td></tr></tbody></table>
+    </section>
+  </div>
+</main>
+<script>
+'use strict';
+const SPAN = 300;                       // seconds of history in the charts
+const COLORS = {user:'#1f5fa8', attacker:'#d1495b', server:'#7b3fa0', switch:'#8a929c'};
+const SRC_PALETTE = {attacker:['#d1495b','#e76f51','#9b2335'], user:['#1f5fa8','#4f8fd1','#2a6f97','#7aa6d6'], other:['#8a929c']};
+let topo = null, byIp = {}, nodeById = {};
+const hist = {src:{}, sflowE:[]};       // sFlow-derived history
+let det = {capture:null, onos:null};
+const sflowBase = '';                   // same origin as sFlow-RT (:8008)
+const host = location.hostname || 'localhost';
+
+function $(id){ return document.getElementById(id); }
+function fmtRate(bps){ if(bps>=1e6) return (bps/1e6).toFixed(1)+' Mbit/s'; if(bps>=1e3) return (bps/1e3).toFixed(0)+' kbit/s'; return bps.toFixed(0)+' bit/s'; }
+function fmtNum(v,d){ return (v===null||v===undefined||isNaN(v)) ? '–' : Number(v).toFixed(d); }
+function hhmmss(t){ return new Date(t*1000).toTimeString().slice(0,8); }
+function nameOf(ip){ const n = byIp[ip]; return n ? n.id : ip; }
+function kindOf(ip){ const n = byIp[ip]; return n ? n.kind : 'other'; }
+async function getJSON(url){ const r = await fetch(url, {cache:'no-store'}); if(!r.ok) throw new Error(r.status); return r.json(); }
+
+// ---------------------------------------------------------------- map
+function drawMap(load){
+  const svg = $('map'); const W = 1000, H = 620;
+  const P = n => [n.x*W, n.y*H];
+  let maxBw = 1; topo.links.forEach(l => { maxBw = Math.max(maxBw, l.bw||1); });
+  let s = '';
+  for (const l of topo.links){
+    const a = nodeById[l.a], b = nodeById[l.b]; if(!a||!b) continue;
+    const [x1,y1] = P(a), [x2,y2] = P(b);
+    const bps = load ? linkBps(l, load) : 0;
+    const util = l.bw ? bps/(l.bw*1e6) : 0;
+    const lvl = bps<=0 ? 0 : Math.min(1, Math.max(0, (Math.log10(bps)-4)/3.5));   // 10 kbit/s .. ~30 Mbit/s
+    const col = lvl<=0 ? '#c8ced6' : lvl<0.5 ? mix('#c8ced6','#f0a43a',lvl*2) : mix('#f0a43a','#c0392b',(lvl-0.5)*2);
+    const w = 1.4 + 6*lvl + (util>0.8?2:0);
+    const tip = l.a+' – '+l.b+': '+fmtRate(bps)+(l.bw?' ('+Math.round(util*100)+'% of '+l.bw+' Mbit/s)':'');
+    s += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-width="${w.toFixed(1)}" stroke-linecap="round"><title>${tip}</title></line>`;
+  }
+  const flagged = flaggedIps();
+  for (const n of topo.nodes){
+    const [x,y] = P(n);
+    if (n.kind==='switch'){
+      const r = n.server_switch ? 8 : 5.5;
+      s += `<circle cx="${x}" cy="${y}" r="${r}" fill="${n.server_switch?'#5f6670':COLORS.switch}" stroke="#fff" stroke-width="1.5"><title>${n.label}${n.server_switch?' (detector here)':''}</title></circle>`;
+      if (n.server_switch)
+        s += `<text x="${x-10}" y="${y+20}" font-size="13" text-anchor="end" fill="#1d232b" font-weight="600">${n.label} (detector)</text>`;
+      else if (topo.topo!=='att')
+        s += `<text x="${x+9}" y="${y-8}" font-size="12.5" fill="#66707c">${n.label}</text>`;
+      else if (!topo.nodes.some(h=>h.kind!=='switch' && h.sw===n.id))
+        s += `<text x="${x+7}" y="${y-6}" font-size="11" fill="#9aa1aa">${n.label}</text>`;
+    } else {
+      const hot = flagged.has(n.ip);
+      const c = COLORS[n.kind] || COLORS.switch;
+      if (hot) s += `<circle cx="${x}" cy="${y}" r="17" fill="none" stroke="${COLORS.attacker}" stroke-width="3"><animate attributeName="r" values="12;19;12" dur="1.2s" repeatCount="indefinite"/></circle>`;
+      s += `<circle cx="${x}" cy="${y}" r="10" fill="${c}" stroke="#fff" stroke-width="2"><title>${n.id} ${n.ip} – ${n.role}</title></circle>`;
+      const city = topo.topo==='att' && n.role.includes(',') ? ' '+n.role.split(',').pop().trim() : '';
+      s += `<text x="${x}" y="${y+25}" font-size="13" font-weight="600" text-anchor="middle" fill="${c}">${n.id}${city}${hot?' · ALERT':''}</text>`;
+    }
+  }
+  svg.innerHTML = s;
+  if (!svg._fit){ // fit the view to the drawing, with room for labels
+    const xs = topo.nodes.map(n=>n.x*W), ys = topo.nodes.map(n=>n.y*H);
+    const x0 = Math.min(...xs)-90, x1 = Math.max(...xs)+150, y0 = Math.min(...ys)-40, y1 = Math.max(...ys)+45;
+    svg.setAttribute('viewBox', [x0, y0, x1-x0, y1-y0].map(v=>v.toFixed(0)).join(' ')); svg._fit = true;
+  }
+}
+function mix(a,b,t){ const pa=[1,3,5].map(i=>parseInt(a.substr(i,2),16)), pb=[1,3,5].map(i=>parseInt(b.substr(i,2),16)); return '#'+pa.map((v,i)=>Math.round(v+(pb[i]-v)*t).toString(16).padStart(2,'0')).join(''); }
+function linkBps(l, load){
+  // sFlow samples on switch ingress; a link's traffic is seen as input on one end and
+  // output on the other, so take the larger of the two per direction.
+  const i = k => (k==null ? 0 : (load.inp[k]||0)), o = k => (k==null ? 0 : (load.out[k]||0));
+  const ab = Math.max(o(l.a_if), i(l.b_if)), ba = Math.max(o(l.b_if), i(l.a_if));
+  return 8*(ab+ba);
+}
+
+// ---------------------------------------------------------------- charts
+function chart(canvas, series, opt){
+  const dpr = window.devicePixelRatio || 1, cssW = canvas.clientWidth, cssH = canvas.height/ (canvas._dpr||1);
+  if (!canvas._dpr){ canvas._h = canvas.height; }
+  canvas._dpr = dpr; canvas.width = cssW*dpr; canvas.height = canvas._h*dpr;
+  const g = canvas.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0);
+  const W = cssW, H = canvas._h, L = 46, R = 8, T = 8, B = 22;
+  g.clearRect(0,0,W,H);
+  const now = Date.now()/1000, t0 = now-SPAN;
+  const X = t => L + (t-t0)/SPAN*(W-L-R);
+  let ymax = opt.ymax; if (ymax==null){ ymax = 1; series.forEach(s=>s.pts.forEach(p=>{ if(p[0]>=t0 && p[1]>ymax) ymax=p[1]; })); ymax = niceMax(ymax); }
+  const ymin = opt.ymin||0, Y = v => T + (1-(v-ymin)/(ymax-ymin))*(H-T-B);
+  (opt.shade||[]).forEach(([a,b]) => { if(b<t0) return; g.fillStyle='#fbe0e4'; g.fillRect(X(Math.max(a,t0)), T, Math.max(2,X(b)-X(Math.max(a,t0))), H-T-B); });
+  g.strokeStyle='#e2e6eb'; g.lineWidth=1; g.fillStyle='#66707c'; g.font='12px system-ui,sans-serif'; g.textAlign='right'; g.textBaseline='middle';
+  for (let i=0;i<=4;i++){ const v = ymin+(ymax-ymin)*i/4, y = Y(v); g.beginPath(); g.moveTo(L,y); g.lineTo(W-R,y); g.stroke(); g.fillText(opt.fmt?opt.fmt(v):v.toFixed(1), L-6, y); }
+  g.textAlign='center'; g.textBaseline='top';
+  for (let s=0;s<=SPAN;s+=60){ const t = t0+s; g.fillText(s===SPAN?'now':'-'+(SPAN-s)+'s', X(t), H-B+5); }
+  for (const s of series){
+    const pts = s.pts.filter(p=>p[0]>=t0-10 && p[1]!=null && !isNaN(p[1])); if (!pts.length) continue;
+    g.strokeStyle=s.color; g.lineWidth=s.width||2; g.setLineDash(s.dash||[]); g.beginPath();
+    pts.forEach((p,k)=>{ const x=X(Math.max(p[0],t0)), y=Y(Math.min(Math.max(p[1],ymin),ymax)); if(k===0||(s.step&&false)) g.moveTo(x,y); else g.lineTo(x,y); });
+    g.stroke(); g.setLineDash([]);
+    if (s.markers) pts.filter(p=>p[2]).forEach(p=>{ g.fillStyle=COLORS.attacker; g.beginPath(); g.moveTo(X(p[0]),Y(p[1])+7); g.lineTo(X(p[0])-5,Y(p[1])-2); g.lineTo(X(p[0])+5,Y(p[1])-2); g.fill(); });
+  }
+}
+function niceMax(v){ const p = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1,2,2.5,5,10]) if (v <= m*p) return m*p; return 10*p; }
+function fmtK(v){ return v>=1000 ? (v/1000).toFixed(v>=10000?0:1)+'k' : v.toFixed(0); }
+
+// ---------------------------------------------------------------- sFlow polling
+async function pollSflow(){
+  const now = Date.now()/1000;
+  try {
+    const q = '/json?maxFlows=500&minValue=0&aggMode=max';
+    const [src, srvOut, inp, out, pairs] = await Promise.all([
+      getJSON(sflowBase+'/activeflows/ALL/dd_src'+q), getJSON(sflowBase+'/activeflows/ALL/dd_srvout'+q),
+      getJSON(sflowBase+'/activeflows/ALL/dd_in'+q), getJSON(sflowBase+'/activeflows/ALL/dd_out'+q),
+      getJSON(sflowBase+'/activeflows/ALL/dd_pairs/json?maxFlows=8&minValue=0.5&aggMode=max')]);
+    setPill('pSflow','ok','sFlow-RT: '+(src.length+inp.length)+' active flows');
+    // per-source packets/s to the server
+    const seen = new Set();
+    for (const f of src){ seen.add(f.key); (hist.src[f.key] = hist.src[f.key]||[]).push([now, f.value]); }
+    for (const k in hist.src){ if(!seen.has(k)) hist.src[k].push([now, 0]); hist.src[k] = hist.src[k].filter(p=>p[0]>now-SPAN-5); }
+    // sFlow estimate of source-IP entropy (packets to and from the server)
+    const rates = src.map(f=>f.value).filter(v=>v>0); const so = srvOut.reduce((a,f)=>a+f.value,0); if (so>0) rates.push(so);
+    hist.sflowE.push([now, entropy(rates)]); hist.sflowE = hist.sflowE.filter(p=>p[0]>now-SPAN-5);
+    const load = {inp:{}, out:{}}; inp.forEach(f=>{ load.inp[f.key]=f.value; }); out.forEach(f=>{ load.out[f.key]=f.value; });
+    drawMap(load); drawTalkers(pairs);
+  } catch(e){ setPill('pSflow','bad','sFlow-RT unreachable'); drawMap(null); }
+  drawSrcChart();
+}
+function entropy(r){ const n=r.length, s=r.reduce((a,b)=>a+b,0); if(!s) return null; if(n<2) return 0; let h=0; r.forEach(v=>{ const p=v/s; if(p>0) h-=p*Math.log2(p); }); return h/Math.log2(n); }
+
+// ---------------------------------------------------------------- detectors
+async function pollDetectors(){
+  for (const src of ['capture','onos']){
+    try { det[src] = await getJSON('http://'+host+':'+topo.status_ports[src]+'/status'); }
+    catch(e){ det[src] = null; }
+  }
+  for (const [src,id,label] of [['capture','pCap','capture detector'],['onos','pOnos','ONOS detector']]){
+    const d = det[src];
+    if (!d){ setPill(id,'','  '+label+': not running'); continue; }
+    const w = d.windows[d.windows.length-1];
+    if (!w) setPill(id,'warn',label+': starting');
+    else if (w.phase!=='test') setPill(id,'warn',label+': learning '+(w.n_learn||0)+'/'+d.meta.N);
+    else setPill(id, w.suspicious?'bad':'ok', label+(w.suspicious?': SUSPICIOUS':': armed'));
+  }
+  const c = det.capture || det.onos;
+  if (c && c.windows.length){
+    const w = c.windows[c.windows.length-1];
+    $('sE').textContent = fmtNum(w.E,3); $('sD').textContent = fmtNum(w.delta,3); $('sS').textContent = fmtNum(w.S,0);
+    $('sPhase').textContent = w.phase!=='test' ? 'learning' : (w.suspicious ? 'suspicious' : 'armed');
+    $('sPhase').style.color = w.phase!=='test' ? 'var(--warn)' : (w.suspicious ? 'var(--att)' : 'var(--ok)');
+  }
+  const recent = flaggedIps();
+  if (recent.size) setPill('pAttack','bad','ATTACK: '+[...recent].map(nameOf).join(', '));
+  else setPill('pAttack','','no alert');
+  drawEntChart(); drawAlerts();
+}
+function flaggedIps(){
+  const s = new Set(), now = Date.now()/1000;
+  for (const d of [det.capture, det.onos]){ if(!d) continue; const win = 3*(d.meta.dT||4);
+    d.alerts.forEach(a=>{ if (now-a.detect_ts < win){ [a.src,a.dst].forEach(ip=>{ if(ip!==topo.server_ip) s.add(ip); }); } }); }
+  return s;
+}
+
+// ---------------------------------------------------------------- panels
+function drawEntChart(){
+  const series = [], shade = [];
+  const c = det.capture, o = det.onos;
+  if (c){
+    series.push({color:'#1f5fa8', width:2.5, markers:true, pts:c.windows.map(w=>[w.t, w.E, w.suspicious && w.phase==='test'])});
+    series.push({color:'#333', dash:[6,4], width:1.8, pts:c.windows.filter(w=>w.delta!=null).map(w=>[w.t, w.delta])});
+    c.windows.forEach(w=>{ if(w.suspicious) shade.push([w.t-(c.meta.dT||4), w.t]); });
+  }
+  if (o) series.push({color:'#2a9d8f', width:2, pts:o.windows.map(w=>[w.t, w.E])});
+  series.push({color:'#e07a1f', dash:[2,3], width:2, pts:hist.sflowE});
+  chart($('cEnt'), series, {ymin:0, ymax:1, shade, fmt:v=>v.toFixed(2)});
+}
+function drawSrcChart(){
+  const keys = Object.keys(hist.src).sort((a,b)=>kindOf(a).localeCompare(kindOf(b))||a.localeCompare(b));
+  const used = {attacker:0,user:0,other:0}, series = [], leg = [];
+  for (const k of keys){
+    const kind = kindOf(k) === 'attacker' ? 'attacker' : (kindOf(k)==='user' ? 'user' : 'other');
+    const pal = SRC_PALETTE[kind], col = pal[used[kind]++ % pal.length];
+    series.push({color:col, width: kind==='attacker'?2.5:1.8, pts:hist.src[k]});
+    leg.push(`<span><b style="border-color:${col}"></b>${nameOf(k)} (${k})</span>`);
+  }
+  $('srcLegend').innerHTML = leg.join('') || '<span>no traffic to the server yet</span>';
+  chart($('cSrc'), series, {ymin:0, fmt:fmtK});
+}
+function drawAlerts(){
+  const rows = [];
+  for (const [src,d] of [['capture',det.capture],['ONOS',det.onos]]) if (d) d.alerts.forEach(a=>rows.push([src,a]));
+  rows.sort((x,y)=>y[1].detect_ts-x[1].detect_ts);
+  $('alerts').innerHTML = rows.length ? rows.slice(0,12).map(([src,a])=>{
+    const att = byIp[a.src] && byIp[a.src].kind==='attacker' ? a.src : a.dst;
+    const tag = kindOf(att)==='attacker' ? 'att' : 'user';
+    return `<tr><td>${hhmmss(a.detect_ts)}</td><td>${src}</td><td><span class="tag ${tag}">${nameOf(a.src)}</span> ↔ <span class="tag ${kindOf(a.dst)==='server'?'srv':'user'}">${nameOf(a.dst)}</span></td>`+
+           `<td class="num">${a.packets}</td><td class="num">${fmtNum(a.entropy,3)}</td><td class="num">${fmtNum(a.delta,3)}</td><td class="num">${fmtNum(a.S,0)}</td></tr>`; }).join('')
+    : '<tr><td colspan="7" class="empty">No alerts yet.</td></tr>';
+}
+function drawTalkers(pairs){
+  $('talkers').innerHTML = pairs.length ? pairs.map(f=>{ const [s,d] = f.key.split(',');
+    const cls = k => k==='attacker'?'att':(k==='server'?'srv':'user');
+    return `<tr><td><span class="tag ${cls(kindOf(s))}">${nameOf(s)}</span> ${s}</td><td><span class="tag ${cls(kindOf(d))}">${nameOf(d)}</span> ${d}</td><td class="num">${fmtK(f.value)}</td></tr>`; }).join('')
+    : '<tr><td colspan="3" class="empty">No traffic sampled yet.</td></tr>';
+}
+function setPill(id, cls, text){ const e=$(id); e.className='pill '+cls; e.textContent=text; }
+
+// ---------------------------------------------------------------- start
+async function start(){
+  try { topo = await getJSON('topo.json?'+Date.now()); }
+  catch(e){ $('topoName').textContent = 'topo.json not found - start the network with sflow_dashboard.py or run_detection.py --dashboard'; return; }
+  topo.nodes.forEach(n=>{ nodeById[n.id]=n; if(n.ip) byIp[n.ip]=n; });
+  topo.nodes.filter(n=>n.kind!=='switch').forEach(h=>{ const l = topo.links.find(l=>l.a===h.id||l.b===h.id); if(l) h.sw = l.a===h.id ? l.b : l.a; });
+  $('topoName').textContent = topo.name+' · '+topo.nodes.filter(n=>n.kind==='switch').length+' switches · server '+topo.server_ip;
+  $('samp').textContent = topo.sampling;
+  drawMap(null);
+  pollSflow(); pollDetectors();
+  setInterval(pollSflow, 1000); setInterval(pollDetectors, 2000);
+  window.addEventListener('resize', ()=>{ drawSrcChart(); drawEntChart(); });
+}
+start();
+</script>
+</body>
+</html>
