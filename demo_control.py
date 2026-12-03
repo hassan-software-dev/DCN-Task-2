@@ -8,6 +8,13 @@ Control service for the live demo (sflow_dashboard.py): lets the dashboard
       redirect - withdraw it and add a PointToPointIntent that rewrites the attacker's
                  packets to the honeypot (Hyder & Fatima 2021, intent-based MTD);
     and release the host again (manually, or after the quarantine time),
+  * lifecycle  - detect -> respond -> recover, following the mitigation strategy of
+                 Yungaicela-Naula et al. 2023 (IEEE Access 11, Fig. 2 and 3): every detector
+                 window each connection gets a criticality mstate = 1/(1+e^-(g-eta)), g =
+                 alerted windows among the last W; mstate > alpha -> block it, permanently
+                 with probability mstate (roulette wheel), else temporarily; a temporary block
+                 is recovered after tbsteps windows, a permanent one after tau seconds, and a
+                 host that still attacks is detected and blocked again,
   * show what normal users experience (request success rate and page load time).
 
 The intent calls are the same as in intent_ddos_app.py.  Every action is timed: how
@@ -16,7 +23,8 @@ JSON API on port 8012 (CORS open, the page is served by sFlow-RT on :8008):
   GET  /state
   POST /attack   {"type": "syn|icmp|udp", "bots": ["att1", ...], "pps": 1000 | 0 (=max)}
   POST /stop
-  POST /mode     {"mode": "off|block|redirect", "quarantine": 60}
+  POST /mode     {"mode": "off|block|redirect|lifecycle", "quarantine": 60,
+                  "lc": {"W": 5, "eta": 3, "alpha": 0.2, "tbsteps": 20, "tau": 60}}
   POST /block    {"host": "att1", "action": "block|redirect"}
   POST /release  {"host": "att1" | "all"}
 For the copy of the dashboard hosted on GitHub Pages (another origin, so it cannot read
@@ -28,7 +36,9 @@ sFlow-RT or the detectors directly), this service also passes their data through
 """
 import csv
 import json
+import math
 import os
+import random
 import subprocess
 import threading
 import time
@@ -38,6 +48,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 8012
 APP_ID = 'org.onosproject.cli'          # app id of the connectivity intents
+# Yungaicela-Naula et al. 2023 used eta = 3, alpha = 0.2, tbsteps = 20, tau = 10 min.
+# W is ours: our detector raises at most one alert per connection per window, so g counts
+# alerted windows among the last W (with g <= 1, mstate could never pass alpha).  tau is
+# shortened so a recovery can be shown in a live demo.
+LC_DEFAULTS = {'W': 5, 'eta': 3.0, 'alpha': 0.2, 'tbsteps': 20, 'tau': 60, 'seed': 7}
 HPING = {'syn': ['hping3', '-S', '-p', '80'],
          'icmp': ['hping3', '-1'],
          'udp': ['hping3', '--udp', '-p', '53']}
@@ -65,6 +80,15 @@ class DemoControl:
         self.onos_hosts = {}
         self.running = True
         self.topo_path = None                   # set by sflow_dashboard.py
+        # lifecycle (detect -> respond -> recover) state
+        self.lc = dict(LC_DEFAULTS)
+        self.rng = random.Random(self.lc['seed'])   # fixed seed: the demo is repeatable
+        self.lc_hist = {}                       # host -> last W window flags (0/1)
+        self.lc_temp = {}                       # TemporarilyBlocked[]: host -> windows left
+        self.lc_perm = {}                       # PermanentlyBlocked[]: host -> blocked at
+        self.lc_score = {}                      # host -> (g, mstate) of the last window
+        self.lc_last_t = None                   # last detector window processed
+        self.lc_recovered = set()               # hosts recovered in this episode
         threading.Thread(target=self._loop, daemon=True).start()
 
     # ------------------------------------------------------------------ helpers
@@ -117,7 +141,9 @@ class DemoControl:
         with self.lock:
             self.attack = {'type': typ, 'bots': bots, 'pps': pps, 'start': time.time()}
             self.episode = {'start': time.time(), 'end': None, 'detect': None,
-                            'mitigate': {}, 'type': typ, 'bots': bots}
+                            'mitigate': {}, 'type': typ, 'bots': bots, 'recover': {},
+                            'restored': None, 'reblocks': 0, 'legit_blocked': 0}
+            self.lc_recovered = set()
         self.ev('attack', '%s flood started from %s (%s pkt/s each)'
                 % (typ.upper(), ', '.join(bots), pps or 'max'))
 
@@ -134,23 +160,25 @@ class DemoControl:
             self.attack = None
             if self.episode and self.episode['end'] is None and was:
                 self.episode['end'] = time.time()
+                if not self.blocked:
+                    self.episode['restored'] = self.episode['end']
         if log and was:
             self.ev('stop', 'attack stopped')
 
     # ------------------------------------------------------------------ prevention
-    def mitigate(self, host, action, reason):
+    def mitigate(self, host, action, reason, extra=None):
         ip = self.HOSTS[host][0]
         with self.lock:
             if host in self.blocked or host in self.pending or host == 'srv':
                 return
             self.pending.add(host)
         try:
-            self._mitigate(host, ip, action, reason)
+            self._mitigate(host, ip, action, reason, extra or {})
         finally:
             with self.lock:
                 self.pending.discard(host)
 
-    def _mitigate(self, host, ip, action, reason):
+    def _mitigate(self, host, ip, action, reason, extra):
         if not self.onos_hosts.get(ip) or not self.onos_hosts.get(self.srv_ip):
             self.load_onos_hosts()
         it = self.find_pair_intent(ip, self.srv_ip)
@@ -177,12 +205,21 @@ class DemoControl:
                                   'intent': it and (it['appId'], it['key']),
                                   'redirect_key': rkey, 'onos_ms': waited * 1000,
                                   'legit': host in self.legit}
+            self.blocked[host].update(extra)
             if self.episode and self.episode['end'] is None:
                 self.episode['mitigate'].setdefault(host, time.time())
-        self.ev('block' if action == 'block' else 'redirect',
-                '%s %s (%s) - ONOS done in %.0f ms%s'
-                % ('blocked' if action == 'block' else 'redirected to honeypot', host, ip,
-                   waited * 1000, '' if host not in self.legit else
+            if self.episode and host in self.legit:
+                self.episode['legit_blocked'] = self.episode.get('legit_blocked', 0) + 1
+        lc = extra.get('lc')
+        kind = {'temp': 'tblock', 'perm': 'pblock'}.get(lc, 'block' if action == 'block'
+                                                         else 'redirect')
+        what = ('blocked' if action == 'block' else 'redirected to honeypot') if not lc else \
+            ('%sblocked %s' % ('RE-' if extra.get('reblock') else '',
+                               'temporarily (%d windows)' % self.lc['tbsteps'] if lc == 'temp'
+                               else 'permanently (%ss)' % self.lc['tau']))
+        self.ev(kind, '%s %s (%s)%s - ONOS done in %.0f ms%s'
+                % (what, host, ip, '' if not lc else ' g=%d, mstate=%.2f' % (extra['g'],
+                   extra['mstate']), waited * 1000, '' if host not in self.legit else
                    '  [legitimate user: false positive]'))
 
     def redirect(self, ip):
@@ -207,9 +244,12 @@ class DemoControl:
         loc = (hdr or {}).get('Location', '')
         return urllib.parse.unquote(loc.rstrip('/').split('/')[-1]) if loc else None
 
-    def release(self, host):
+    def release(self, host, kind='release', why=''):
         with self.lock:
             b = self.blocked.pop(host, None)
+            self.lc_temp.pop(host, None)
+            self.lc_perm.pop(host, None)
+            self.lc_hist.pop(host, None)       # start the score again from zero
         if not b:
             return
         if b.get('redirect_key'):
@@ -224,7 +264,17 @@ class DemoControl:
                                            'priority': 100,
                                            'one': self.onos_hosts[ip]['id'],
                                            'two': self.onos_hosts[self.srv_ip]['id']})
-        self.ev('release', 'released %s: connectivity intent restored' % host)
+        with self.lock:
+            ep = self.episode
+            if kind == 'recover':
+                self.lc_recovered.add(host)
+                if ep:
+                    ep.setdefault('recover', {})[host] = time.time()
+            if ep and ep['end'] and not self.blocked and not self.pending \
+                    and ep.get('restored') is None:
+                ep['restored'] = time.time()       # every host is reachable again
+        self.ev(kind, '%s %s%s: connectivity intent restored'
+                % ('recovered' if kind == 'recover' else 'released', host, why))
 
     # ------------------------------------------------------------------ background
     def _detector(self, src):
@@ -262,10 +312,80 @@ class DemoControl:
                 if host and self.mode in ('block', 'redirect'):
                     threading.Thread(target=self.mitigate,
                                      args=(host, self.mode, 'alert'), daemon=True).start()
+            if self.mode == 'lifecycle':
+                self._lifecycle(st)
         if self.quarantine:
             for h, b in list(self.blocked.items()):
+                if b.get('lc'):
+                    continue                    # lifecycle blocks use their own timers
                 if time.time() - b['since'] > self.quarantine:
                     self.release(h)
+
+    def _lifecycle(self, st):
+        """One IPS step per new detector window: Fig. 2 for every connection to the
+        server, then Fig. 3's recovery of permanent blocks (per host, after tau)."""
+        wins = [w['t'] for w in st.get('windows', [])]
+        if not wins:
+            return
+        if self.lc_last_t is None:              # just switched on: start from now
+            self.lc_last_t = wins[-1]
+            return
+        for t in [x for x in wins if x > self.lc_last_t]:
+            self.lc_last_t = t
+            flagged = set()
+            for al in st.get('alerts', []):
+                if abs(al['detect_ts'] - t) < 1e-6:
+                    other = al['dst'] if al['src'] == self.srv_ip else al['src']
+                    if other in self.ip2name:
+                        flagged.add(self.ip2name[other])
+            self._ips_step(flagged)
+
+    def _ips_step(self, flagged):
+        c, now, todo = self.lc, time.time(), []
+        with self.lock:
+            for h in self.HOSTS:
+                if h in ('srv', 'hpot') or h in self.pending:
+                    continue
+                if h in self.lc_perm:                                  # Fig. 2: no action
+                    if now - self.lc_perm[h] >= c['tau']:              # Fig. 3: recover
+                        self.lc_perm[h] = float('inf')             # once, not every step
+                        todo.append(('recover', h, ' after %ss permanent block' % c['tau']))
+                    continue
+                if h in self.lc_temp:                                  # count down
+                    self.lc_temp[h] -= 1
+                    if self.lc_temp[h] == 0:
+                        self.lc_temp[h] = -1
+                        todo.append(('recover', h, ' after %d windows temporary block'
+                                     % c['tbsteps']))
+                    continue
+                if h in self.blocked:                   # blocked by hand: leave it alone
+                    continue
+                hist = self.lc_hist.setdefault(h, [])
+                hist.append(1 if h in flagged else 0)
+                del hist[:-int(c['W'])]
+                g = sum(hist)
+                m = 1.0 / (1.0 + math.exp(-(g - c['eta'])))
+                self.lc_score[h] = (g, m)
+                if m <= c['alpha']:
+                    continue                                           # non-critical
+                perm = self.rng.random() < m                           # roulette wheel
+                if perm:
+                    self.lc_perm[h] = now
+                else:
+                    self.lc_temp[h] = int(c['tbsteps'])
+                self.lc_hist[h] = []
+                re = h in self.lc_recovered
+                if re and self.episode:
+                    self.episode['reblocks'] = self.episode.get('reblocks', 0) + 1
+                todo.append(('block', h, {'lc': 'perm' if perm else 'temp', 'g': g,
+                                          'mstate': m, 'reblock': re}))
+        for what, h, arg in todo:
+            if what == 'block':
+                threading.Thread(target=self.mitigate, args=(h, 'block', 'lifecycle', arg),
+                                 daemon=True).start()
+            else:
+                threading.Thread(target=self.release, args=(h, 'recover', arg),
+                                 daemon=True).start()
 
     def users(self):
         """Per legitimate user, over the last 10 s: share of successful requests and
@@ -304,10 +424,21 @@ class DemoControl:
                 ep['detect_delay_s'] = (ep['detect'] - ep['start']) if ep['detect'] else None
                 first_m = min(ep['mitigate'].values()) if ep['mitigate'] else None
                 ep['mitigate_delay_s'] = (first_m - ep['start']) if first_m else None
+                ep['recover'] = dict(ep.get('recover') or {})
+                ep['restore_delay_s'] = (ep['restored'] - ep['end']) \
+                    if ep.get('restored') and ep['end'] else None
+            blocked = {h: {k: v for k, v in b.items() if k != 'intent'}
+                       for h, b in self.blocked.items()}
+            for h, b in blocked.items():
+                if b.get('lc') == 'temp' and self.lc_temp.get(h, 0) > 0:
+                    b['windows_left'] = self.lc_temp[h]
+                if b.get('lc') == 'perm' and self.lc_perm.get(h, math.inf) < math.inf:
+                    b['recover_at'] = self.lc_perm[h] + self.lc['tau']
             return {'now': time.time(), 'attack': self.attack, 'mode': self.mode,
-                    'quarantine': self.quarantine,
-                    'blocked': {h: {k: v for k, v in b.items() if k != 'intent'}
-                                for h, b in self.blocked.items()},
+                    'quarantine': self.quarantine, 'lc': self.lc,
+                    'lc_score': {h: {'g': g, 'mstate': m} for h, (g, m)
+                                 in self.lc_score.items()},
+                    'blocked': blocked,
                     'events': self.events[-60:], 'episode': ep,
                     'users': users, 'user_series': series,
                     'attackers': self.attackers, 'legit': self.legit}
@@ -379,10 +510,20 @@ class DemoControl:
                     ctl.stop_attack()
                 elif p == '/mode':
                     m = req.get('mode', 'off')
-                    ctl.mode = m if m in ('off', 'block', 'redirect') else 'off'
+                    old = ctl.mode
+                    ctl.mode = m if m in ('off', 'block', 'redirect', 'lifecycle') else 'off'
                     if 'quarantine' in req:
                         ctl.quarantine = int(req['quarantine'])
+                    for k, v in (req.get('lc') or {}).items():
+                        if k in LC_DEFAULTS:
+                            ctl.lc[k] = type(LC_DEFAULTS[k])(v)
+                    if ctl.mode == 'lifecycle' and old != 'lifecycle':
+                        ctl.lc_last_t = None
+                        ctl.lc_hist = {}
+                        ctl.rng = random.Random(ctl.lc['seed'])
                     ctl.ev('mode', 'prevention: %s%s' % (ctl.mode, '' if ctl.mode == 'off'
+                           else ' (W=%(W)d, eta=%(eta)g, alpha=%(alpha)g, tbsteps=%(tbsteps)d,'
+                           ' tau=%(tau)ss)' % ctl.lc if ctl.mode == 'lifecycle'
                            else ' (release after %ss)' % ctl.quarantine
                            if ctl.quarantine else ' (until released)'))
                 elif p == '/block':

@@ -62,6 +62,15 @@ Entropy-based detection with a dynamic threshold: see `README_detection.md`.
 sudo python3 run_detection.py --suite check   &&  python3 analyze_detection.py --check
 ```
 
+## Defence lifecycle: detect → respond → recover
+
+| Stage | Paper | Code |
+|---|---|---|
+| Detect | Tsobdjou et al., IEEE TNSM 2022 | `tsobdjou_detector.py`, `detect_ddos.py` |
+| Respond | Hyder & Fatima, IEEE Access 2021 | `demo_control.py` (Auto block / Auto redirect) |
+| Recover | Yungaicela-Naula et al., IEEE Access 2023 | `demo_control.py` (Lifecycle mode) |
+| Network | Knight et al., IEEE JSAC 2011 (Topology Zoo) | `topology_zoo.py` |
+
 ## Live dashboard
 
 Online: https://hassan-software-dev.github.io/DCN-Task-2/ - switch between **Live from VM**

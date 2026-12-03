@@ -64,7 +64,7 @@ mininet> att1 hping3 -S -p 80 -i u1000 10.0.0.100 &
 ```
 ALERT lines name each attack connection.
 
-## Live dashboard: detection and prevention
+## Live dashboard: detect, respond, recover
 
 `sflow_dashboard.py` + `demo_control.py` + the sFlow-RT app in `sflow-app/ddos-dashboard/`.
 sFlow sampling (1-in-64) runs on every Open vSwitch; sFlow-RT (Docker `sflow/sflow-rt`) serves
@@ -83,9 +83,23 @@ Then, on the page (dark theme; the ◐ button switches to light for a bright pro
    (its packets are dropped at its first switch); **Auto redirect** sends it to the honeypot
    with a PointToPointIntent (Hyder & Fatima 2021). Hosts can also be blocked or released
    by hand. Released hosts get their connectivity intent back.
+   **Lifecycle (recover)** adds the recovery stage of Yungaicela-Naula et al. 2023
+   (IEEE Access 11, doi 10.1109/ACCESS.2023.3274577, their Fig. 2 and 3): every detector
+   window each host gets g = alerted windows among the last W = 5 and
+   mstate = 1/(1+e^-(g-η)), η = 3. mstate > α = 0.2 blocks it (from the 2nd alerted window),
+   permanently with probability mstate (roulette wheel, fixed seed 7 so the demo repeats),
+   otherwise temporarily. A temporary block is recovered after tbsteps = 20 windows, a
+   permanent one after τ = 60 s; a host that is still attacking is detected and
+   **re-blocked**, a legitimate user hit by a false positive gets back in. Their τ was
+   10 min; W is ours (our detector raises at most one alert per connection per window, so
+   with g ≤ 1 mstate could never pass α). Change them with
+   `curl -XPOST localhost:8012/mode -d '{"mode":"lifecycle","lc":{"tau":120,"tbsteps":10}}'`.
+   Limitation: blocking is per source host, so attacks with spoofed (random) source IPs
+   are not stopped this way.
 5. KPIs: detection delay (attack start → first alert), time to prevent (attack start →
-   blocked), ONOS intent change time, users' success rate and page load time, hosts
-   blocked and false positives (legitimate users blocked).
+   blocked), **time to recover** (attack end → every host reachable again, with the number
+   of recoveries and re-blocks), ONOS intent change time, users' success rate and page
+   load time, hosts blocked and false positives (legitimate users blocked).
 
 Tabs at the top of the page:
 - **Live dashboard** - everything above. The map's **Graph from: Topology file / ONOS (live)**
@@ -95,12 +109,17 @@ Tabs at the top of the page:
   scroll to zoom; **Fit** and **Reset layout** undo it (the layout is remembered).
 - **Intents (ONOS)** - every intent with its state; blocked (WITHDRAWN) and redirect
   (PointToPoint) intents first, with what each one means.
+- **Defence loop** - the three papers combined into one closed loop (intent → detect →
+  score → respond → recover), the step happening now highlighted live, what each paper
+  alone misses and how the others fill it, the loop's timings (detect, respond, recover,
+  ONOS intent change), users served, wrong blocks / re-blocks, and the limitations.
 - **How detection works** - the five modules running on the latest window: connection table,
   source shares and the entropy calculation, P vs S bars and alerts, and the threshold
   history with M, σ, δ, R, d, S, each next to the Python lines that compute it.
-- **Papers** - only papers the code implements something from: the two base papers (what
-  they did, their results, where they appear here) and the Internet Topology Zoo (our AT&T
-  network). Add a paper to `PAPERS` in the page when something from it is implemented.
+- **Papers** - only papers the code implements something from, as the defence lifecycle:
+  detect (Tsobdjou et al. 2022), respond (Hyder & Fatima 2021), recover
+  (Yungaicela-Naula et al. 2023), and the Internet Topology Zoo (our AT&T network): what
+  each did, their results and where they appear here. Add a paper to `PAPERS` in the page when something from it is implemented.
 
 The prompt still works too (`mininet> att1 hping3 -S -p 80 -i u1000 10.0.0.100 &`).
 The capture detector listens only on the server's port (`ny54-eth1` / `sv1-eth1`), so
