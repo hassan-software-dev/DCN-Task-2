@@ -1,0 +1,20 @@
+{
+ "t0": 1796286168.1207726,
+ "mode": "block",
+ "monitor": "onos",
+ "attack": true,
+ "fp_test": false,
+ "duration": 80,
+ "attackers": [
+  "10.0.0.61",
+  "10.0.0.62",
+  "10.0.0.63"
+ ],
+ "hping_interval": "u100",
+ "attack_start": 1796286183.1420243,
+ "attack_end": 1796286229.0328805,
+ "rx_packets": {
+  "srv": 35549,
+  "hpot": 54
+ }
+}

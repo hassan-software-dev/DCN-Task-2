@@ -1,0 +1,5 @@
+[13:22:11] start             mode=block monitor=onos threshold=3000 pps quarantine=60s
+[13:22:12] hosts_found      9 
+[13:22:23] intents_submitted   36 
+[13:22:23] intents_installed   36 
+[13:22:43] stop              

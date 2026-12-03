@@ -30,6 +30,8 @@ take the fewest-hop path, which can be slightly slower.
 | `legit_client.py` | Legitimate web user: HTTP GET, exponential inter-arrival with a 1 s mean (the paper's httperf model). |
 | `run_detection.py` | Runs the paper's experiment: 360 s, ICMP or SYN flood from att1-att3 between 180 s and 240 s, 4 legitimate clients, both detectors side by side. |
 | `sflow_dashboard.py` | Live sFlow-RT dashboard: starts sFlow-RT with the app, enables sFlow on all switches, defines the flows, writes the map; `sudo python3 sflow_dashboard.py` runs the whole live demo. |
+| `demo_control.py` | Demo control service on port 8012: attack start/stop (hping3), prevention by ONOS intents (block / redirect / release, timed), normal users' success rate and load time. |
+| `record_demo.py` / `make_site.py` | Record a live session for replay; build the GitHub Pages copy in `docs/`. |
 | `sflow-app/ddos-dashboard/html/index.html` | The dashboard page (an sFlow-RT app; standard REST API + detector status on ports 8010/8011). |
 | `analyze_detection.py` | Paper metrics (DR, FPR, precision, accuracy, detection delay), Figs. 4-6 (sweeps over k, j, ΔT), Table III, entropy timelines. |
 
@@ -56,37 +58,67 @@ Manual demo for the viva (Mininet already running, intents installed). On AT&T t
 switch is `ny54` (ports `ny54-eth1`, `ny54-eth2`, ONOS id of:000000000000000d); on the
 campus it is `sv1` (of:0000000000000007):
 ```bash
-sudo python3 detect_ddos.py --source capture --iface ny54-eth1 --iface ny54-eth2 \
+sudo python3 detect_ddos.py --source capture --iface ny54-eth1 \
      --N 20 --k 12 --j 5 --dT 4          # wait 80 s for the thresholds
 mininet> att1 hping3 -S -p 80 -i u1000 10.0.0.100 &
 ```
 ALERT lines name each attack connection.
 
-## Live sFlow-RT dashboard
+## Live dashboard: detection and prevention
 
-`sflow_dashboard.py` + the sFlow-RT app in `sflow-app/ddos-dashboard/`. sFlow sampling
-(1-in-64) is switched on for every Open vSwitch switch; sFlow-RT (Docker `sflow/sflow-rt`)
-serves the page at **http://<VM-IP>:8008/app/ddos-dashboard/html/index.html** (from Windows:
-use the VM's IP that the script prints; inside the VM: `localhost`). It shows:
+`sflow_dashboard.py` + `demo_control.py` + the sFlow-RT app in `sflow-app/ddos-dashboard/`.
+sFlow sampling (1-in-64) runs on every Open vSwitch; sFlow-RT (Docker `sflow/sflow-rt`) serves
+the page at **http://<VM-IP>:8008/app/ddos-dashboard/html/index.html**.
 
-- the network map with every link coloured by its live load (sFlow samples by in/out port);
-- packets/s reaching the web server per source IP (sFlow);
-- source-IP entropy from the packet-capture detector, the ONOS-statistics detector and an
-  sFlow estimate, with the dynamic threshold δ and suspicious windows shaded;
-- attack-connection alerts (attackers pulse red on the map) and the top talkers.
-
-Viva demo, everything up and a Mininet prompt to attack from:
 ```bash
 sudo python3 sflow_dashboard.py --topo att          # or --topo campus
-# open the dashboard, wait until both detectors say "armed" (80 s), then:
-mininet> att1 hping3 -S -p 80 -i u1000 10.0.0.100 &
-mininet> att2 hping3 -S -p 80 -i u1000 10.0.0.100 &
-mininet> att3 hping3 -S -p 80 -i u1000 10.0.0.100 &
-mininet> sh pkill hping3
 ```
-During experiments: `sudo python3 run_detection.py --dashboard ...` (sFlow on every switch
-costs some CPU, so leave it off for the final measured runs). If VirtualBox uses NAT,
-forward ports 8008, 8010 and 8011 to see the page from Windows, or open it in the VM.
+Then, on the page (dark theme; the ◐ button switches to light for a bright projector):
+1. Wait until both detector pills say **armed** (80 s of learning).
+2. **Attack** card: pick SYN / ICMP / UDP flood, rate and bots, press **Launch attack**.
+   The card shows the exact hping3 command each bot runs.
+3. Watch: links to New York light up, bots' packets/s jump, entropy falls below δ, alerts
+   appear, the bots pulse red, and the users' success rate and load time get worse.
+4. **Prevention** card: **Auto block** withdraws each flagged attacker's intent to the server
+   (its packets are dropped at its first switch); **Auto redirect** sends it to the honeypot
+   with a PointToPointIntent (Hyder & Fatima 2021). Hosts can also be blocked or released
+   by hand. Released hosts get their connectivity intent back.
+5. KPIs: detection delay (attack start → first alert), time to prevent (attack start →
+   blocked), ONOS intent change time, users' success rate and page load time, hosts
+   blocked and false positives (legitimate users blocked).
+
+The prompt still works too (`mininet> att1 hping3 -S -p 80 -i u1000 10.0.0.100 &`).
+The capture detector listens only on the server's port (`ny54-eth1` / `sv1-eth1`), so
+traffic redirected to the honeypot no longer counts as reaching the server.
+During experiments `sudo python3 run_detection.py --dashboard ...` shows the monitoring
+panels (the Attack and Prevention buttons need the demo). From Windows with VirtualBox
+NAT, forward ports **8008, 8010, 8011 and 8012**, or open the page inside the VM.
+
+## Dashboard on GitHub Pages
+
+Site: **https://hassan-software-dev.github.io/DCN-Task-2/** (the `docs/` folder of this repo).
+
+- **Live mode:** with `sudo python3 sflow_dashboard.py` running, open
+  `https://hassan-software-dev.github.io/DCN-Task-2/?api=http://localhost:8012` in the VM's
+  browser, or on Windows after forwarding port 8012 to the VM. Everything (sFlow-RT,
+  detectors, buttons) goes through `demo_control.py` on port 8012. Browsers allow an https
+  page to call `http://localhost`; if Chrome or Edge asks to allow access to the local
+  network, click Allow.
+- **Replay mode:** anyone else (e.g. the instructor) sees a recorded session, looping, with
+  the buttons disabled. `docs/session.json` is a **simulated sample** until you replace it:
+  ```bash
+  # terminal 1:  sudo python3 sflow_dashboard.py --topo att
+  # terminal 2 (while you run the attack + auto block on the page, ~4 min):
+  python3 record_demo.py --seconds 240 --label "AT&T live demo: SYN flood, auto block"
+  ```
+- **Publish:** after changing the dashboard run `python3 make_site.py`, then
+  ```bash
+  git add docs record_demo.py make_site.py demo_control.py sflow_dashboard.py sflow-app README_detection.md
+  git commit -m "Dashboard on GitHub Pages" && git push
+  ```
+  Once on GitHub: repo **Settings → Pages → Build and deployment → Source: Deploy from a branch
+  → Branch: main, folder: /docs → Save**. The site appears after about a minute. Pages on a
+  free account needs a public repo (GitHub Student / Pro allows private).
 
 ## Design notes for the viva
 
@@ -109,6 +141,16 @@ forward ports 8008, 8010 and 8011 to see the page from Windows, or open it in th
   after the 80 s learning phase).
 
 ## What to expect and to discuss
+
+- **Don't run `pingall` (or other big tests) while the detectors are running.** A window
+  that is not flagged is learned as normal traffic (Module 5), so a pingall burst widens
+  the thresholds; seen in the VM on 3 Dec (δ fell from 0.58 to 0.15).
+- **hping3 is slower in the VM than asked.** `-i u100` (10,000 pkt/s) delivered only about
+  300-430 pkt/s per bot in the 3 Dec run (VM CPU / timer limits), yet it still raised
+  users' ping RTT from 0.2 ms to 149 ms on average. A fixed rate limit (the old app's
+  3000 pkt/s per source) never fires at that rate; the entropy method, which looks at
+  the *share* of traffic per source against a learned threshold, does. The dashboard shows
+  the measured rate, not the requested one.
 
 - On AT&T, the bots are 16-57 ms away from the server, so packets reach the detector
   spread out in time like on a real backbone; on the campus everything is < 1 ms.

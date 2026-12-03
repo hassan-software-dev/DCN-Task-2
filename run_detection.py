@@ -122,13 +122,11 @@ def install_intents(expect, timeout=90):
 
 
 def server_switch_ports(net):
-    """Interfaces of sv1 that face hosts (srv, hpot) -> where the detector listens."""
+    """The server switch's port facing the protected web server -> where the capture
+    detector listens (the honeypot's port is left out, so traffic redirected there
+    by the prevention step no longer counts as reaching the server)."""
     sw = net[SERVER_SWITCH]
-    out = []
-    for h in net.hosts:
-        for a, b in h.connectionsTo(sw):
-            out.append(b.name)
-    return sorted(out)
+    return sorted(b.name for a, b in net['srv'].connectionsTo(sw))
 
 
 # --------------------------------------------------------------------------- one run

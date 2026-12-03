@@ -43,6 +43,7 @@ APP_SRC = os.path.join(HERE, 'sflow-app', APP_NAME)
 APP_RUN = '/var/lib/sflow-apps/' + APP_NAME     # local copy (shared folders and Docker
 #                                                 bind mounts do not always mix)
 STATUS_PORTS = {'capture': 8010, 'onos': 8011}
+CONTROL_PORT = 8012    # demo_control.py (attack / prevention buttons), demo only
 SAMPLING = 64          # 1-in-64 packet sampling on every switch port
 POLLING = 10           # counter polling interval (s)
 
@@ -188,6 +189,7 @@ def write_topology(net, topo_name, topo, path):
         links.append(entry)
     doc = {'name': getattr(topo, 'NAME', 'Cisco three-tier campus'), 'topo': topo_name,
            'server_ip': topo.HOSTS['srv'][0], 'status_ports': STATUS_PORTS,
+           'control_port': CONTROL_PORT,
            'sampling': SAMPLING, 'nodes': nodes, 'links': links,
            'generated': time.time()}
     with open(path, 'w') as f:
@@ -231,6 +233,7 @@ def demo(topo_name, params):
     net = rd.TOPO.build_net()
     net.start()
     dets = []
+    ctl = None
     try:
         rd.wait_devices(len(rd.SWITCHES))
         rd.discover_hosts(net)
@@ -246,22 +249,34 @@ def demo(topo_name, params):
         for src in ('capture', 'onos'):
             dets.append(rd.start_detector(os.path.join(out, src), src, ifaces, params,
                                           ['--status-port', str(STATUS_PORTS[src])]))
+        logs = {}
         for i, h in enumerate(rd.LEGIT):
+            logs[h] = os.path.join(out, 'client_%s.csv' % h)
             net[h].cmd('python3 %s/legit_client.py --url http://%s/ --mean 1 '
-                       '--duration 86400 --seed %d > /dev/null 2>&1 &'
-                       % (HERE, rd.SRV_IP, i))
+                       '--duration 86400 --seed %d --log %s > /dev/null 2>&1 &'
+                       % (HERE, rd.SRV_IP, i, logs[h]))
+        from demo_control import DemoControl
+        ctl = DemoControl(net, rd.ONOS, rd.HOSTS, rd.SRV_IP, STATUS_PORTS, logs,
+                          list(rd.LEGIT), list(rd.ATTACKERS))
+        ctl.topo_path = os.path.join(APP_RUN, 'html', 'topo.json')
+        ctl.serve(CONTROL_PORT)
+        log('attack / prevention controls on :%d (buttons on the dashboard)' % CONTROL_PORT)
         learn = params['N'] * params['dT']
         print('\n' + '=' * 78)
         print(' Normal users are browsing. The detectors learn normal traffic for %ds;'
               % learn)
-        print(' the dashboard shows "armed" when they are ready. Then attack, e.g.:')
+        print(' the dashboard shows "armed" when they are ready. Then use the dashboard\'s')
+        print(' Attack and Prevention buttons, or type at this prompt, e.g.:')
         for a in rd.ATTACKERS:
             print('   mininet> %s hping3 -S -p 80 -i u1000 %s &' % (a, rd.SRV_IP))
         print('   (ICMP flood: hping3 -1 -i u1000 ...)    stop:  mininet> sh pkill hping3')
+        print(' Avoid pingall now: unflagged windows are learned as normal traffic.')
         print(' Detector logs: %s/{capture,onos}/detector.log' % out)
         print('=' * 78 + '\n')
         CLI(net)
     finally:
+        if ctl:
+            ctl.shutdown()
         for d in dets:
             rd.stop(d)
         subprocess.call('pkill -f hping3; pkill -f legit_client.py', shell=True)

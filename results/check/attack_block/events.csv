@@ -1,0 +1,6 @@
+time,event,src,dst,value,detail
+1796286165.345,start,,,,mode=block monitor=onos threshold=3000 pps quarantine=60s
+1796286165.823,hosts_found,,,9,
+1796286166.040,intents_submitted,,,0,
+1796286166.323,intents_installed,,,36,
+1796286250.552,stop,,,,

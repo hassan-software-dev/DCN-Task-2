@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>SDN DDoS detection and prevention - live</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root[data-theme="dark"] { --bg:#0f141b; --card:#171e27; --card2:#1d2632; --ink:#e7edf4; --muted:#93a1b1; --line:#2a3542;
+    --user:#4ea1ff; --att:#ff5d73; --srv:#b388ff; --sw:#7d8a99; --ok:#3ddc97; --warn:#ffb020; --idle:#3a4757; --grid:#26313d; --shade:rgba(255,93,115,.14); }
+  :root[data-theme="light"] { --bg:#f4f6f9; --card:#fff; --card2:#f7f9fb; --ink:#18202a; --muted:#5f6b78; --line:#e1e6ec;
+    --user:#1f5fa8; --att:#d1495b; --srv:#7b3fa0; --sw:#8a929c; --ok:#1d8a5b; --warn:#c77700; --idle:#c8ced6; --grid:#e8ecf0; --shade:rgba(209,73,91,.12); }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; gap:14px; padding:10px 18px; background:var(--card); border-bottom:1px solid var(--line); flex-wrap:wrap; position:sticky; top:0; z-index:5; }
+  header h1 { font-size:17px; font-weight:650; margin:0; letter-spacing:.2px; }
+  header .sub { color:var(--muted); font-size:12.5px; }
+  .pills { margin-left:auto; display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  .pill { padding:3px 10px; border-radius:999px; font-size:12px; border:1px solid var(--line); background:var(--card2); white-space:nowrap; color:var(--muted); }
+  .pill.ok { color:var(--ok); border-color:color-mix(in srgb,var(--ok) 45%,transparent); }
+  .pill.warn { color:var(--warn); border-color:color-mix(in srgb,var(--warn) 45%,transparent); }
+  .pill.bad { color:#fff; border-color:var(--att); background:var(--att); animation:blink 1.2s infinite; }
+  @keyframes blink { 50% { opacity:.65; } }
+  button { font:inherit; border-radius:8px; border:1px solid var(--line); background:var(--card2); color:var(--ink); padding:6px 12px; cursor:pointer; }
+  button:hover { border-color:var(--muted); }
+  button.danger { background:var(--att); border-color:var(--att); color:#fff; font-weight:600; }
+  button.go { background:var(--ok); border-color:var(--ok); color:#06281a; font-weight:600; }
+  button:disabled { opacity:.45; cursor:default; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .seg button { border:0; border-radius:0; border-right:1px solid var(--line); }
+  .seg button:last-child { border-right:0; }
+  .seg button.on { background:var(--user); color:#fff; }
+  .seg.prev button.on { background:var(--ok); color:#06281a; }
+  select { font:inherit; background:var(--card2); color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:5px 8px; }
+  main { padding:12px 18px 20px; display:grid; gap:12px; grid-template-columns: repeat(12, minmax(0,1fr)); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; min-width:0; }
+  .card h2 { font-size:13.5px; font-weight:650; margin:0 0 2px; }
+  .hint { color:var(--muted); font-size:12px; margin:0 0 8px; }
+  .c4 { grid-column: span 4; } .c5 { grid-column: span 5; } .c6 { grid-column: span 6; } .c7 { grid-column: span 7; } .c8 { grid-column: span 8; } .c12 { grid-column: span 12; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
+  .row label { color:var(--muted); font-size:12.5px; min-width:58px; }
+  .chk { display:inline-flex; gap:5px; align-items:center; padding:4px 9px; border:1px solid var(--line); border-radius:8px; cursor:pointer; }
+  .chk input { accent-color:var(--att); }
+  .kpis { grid-column: span 12; display:grid; grid-template-columns:repeat(8, minmax(0,1fr)); gap:10px; }
+  .kpi { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:9px 12px; }
+  .kpi span { display:block; color:var(--muted); font-size:11.5px; }
+  .kpi b { display:block; font-size:22px; font-weight:650; font-variant-numeric:tabular-nums; margin-top:2px; }
+  .kpi small { color:var(--muted); font-size:11.5px; }
+  #map { width:100%; height:auto; display:block; }
+  canvas { width:100%; display:block; }
+  .legend { display:flex; gap:12px; flex-wrap:wrap; font-size:12px; color:var(--muted); margin-top:6px; }
+  .legend i { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:5px; vertical-align:-1px; }
+  .legend b { display:inline-block; width:20px; height:0; border-top:3px solid; margin-right:5px; vertical-align:3px; }
+  .legend b.dash { border-top-style:dashed; } .legend b.dot { border-top-style:dotted; }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  th, td { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:500; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:6px; font-size:11.5px; font-weight:600; }
+  .tag.att { background:color-mix(in srgb,var(--att) 22%,transparent); color:var(--att); }
+  .tag.user { background:color-mix(in srgb,var(--user) 22%,transparent); color:var(--user); }
+  .tag.srv { background:color-mix(in srgb,var(--srv) 22%,transparent); color:var(--srv); }
+  .tag.ok { background:color-mix(in srgb,var(--ok) 22%,transparent); color:var(--ok); }
+  .tag.blk { background:color-mix(in srgb,var(--warn) 22%,transparent); color:var(--warn); }
+  .empty { color:var(--muted); font-style:italic; padding:6px 0; }
+  .feed { max-height:228px; overflow:auto; font-size:12.5px; }
+  .feed div { padding:4px 0; border-bottom:1px solid var(--line); display:flex; gap:8px; }
+  .feed time { color:var(--muted); font-variant-numeric:tabular-nums; }
+  .dot { width:9px; height:9px; border-radius:50%; margin-top:5px; flex:none; }
+  .off { color:var(--muted); font-size:12.5px; padding:6px 0; }
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin:2px 0 6px; }
+  .stats div span { display:block; color:var(--muted); font-size:11.5px; }
+  .stats b { font-size:19px; font-weight:650; font-variant-numeric:tabular-nums; }
+  @keyframes flow { to { stroke-dashoffset: -28; } }
+  .flow { stroke-dasharray: 10 4; animation: flow linear infinite; }
+  @media (max-width: 1250px) { .c4,.c5,.c6,.c7,.c8 { grid-column: span 12; } .kpis { grid-template-columns:repeat(4,1fr); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>SDN DDoS detection &amp; prevention</h1>
+  <span class="sub" id="topoName">loading network…</span>
+  <div class="pills">
+    <span class="pill" id="pSflow">sFlow-RT …</span>
+    <span class="pill" id="pCap">capture detector …</span>
+    <span class="pill" id="pOnos">ONOS detector …</span>
+    <span class="pill" id="pAttack">no alert</span>
+    <button id="theme" title="Switch light/dark">◐</button>
+  </div>
+</header>
+<div id="modeBar" style="display:none;padding:8px 18px;background:var(--card2);border-bottom:1px solid var(--line);font-size:13px;align-items:center;gap:10px;flex-wrap:wrap"></div>
+<main>
+  <!-- controls -->
+  <section class="card c6" id="attackCard">
+    <h2>Attack</h2>
+    <p class="hint">Launches hping3 on the chosen bots against the web server (10.0.0.100).</p>
+    <div id="attackBody"><div class="off">Controls need the live demo: <code>sudo python3 sflow_dashboard.py</code></div></div>
+  </section>
+  <section class="card c6" id="prevCard">
+    <h2>Prevention (ONOS intents)</h2>
+    <p class="hint">On an alert: <b>block</b> withdraws the attacker↔server intent; <b>redirect</b> sends the attacker to the honeypot (Hyder &amp; Fatima 2021).</p>
+    <div id="prevBody"><div class="off">Controls need the live demo.</div></div>
+  </section>
+
+  <!-- KPIs -->
+  <div class="kpis">
+    <div class="kpi"><span>Packets/s to server</span><b id="kPps">–</b><small id="kPpsS">sFlow</small></div>
+    <div class="kpi"><span>Attack share of traffic</span><b id="kShare">–</b><small>from bots</small></div>
+    <div class="kpi"><span>Entropy E / threshold δ</span><b id="kEnt">–</b><small id="kEntS">capture detector</small></div>
+    <div class="kpi"><span>Detection delay</span><b id="kDet">–</b><small>attack start → alert</small></div>
+    <div class="kpi"><span>Time to prevent</span><b id="kMit">–</b><small id="kMitS">attack start → blocked</small></div>
+    <div class="kpi"><span>Users' requests served</span><b id="kOk">–</b><small>last 10 s</small></div>
+    <div class="kpi"><span>Page load time</span><b id="kLat">–</b><small>mean, last 10 s</small></div>
+    <div class="kpi"><span>Hosts blocked</span><b id="kBlk">–</b><small id="kBlkS">false positives: –</small></div>
+  </div>
+
+  <!-- map + entropy -->
+  <section class="card c7">
+    <h2>Network and live link load (sFlow on every switch)</h2>
+    <p class="hint">Link colour and width = traffic; moving dashes = heavy traffic. Blocked hosts are crossed out; redirected ones point to the honeypot.</p>
+    <svg id="map" viewBox="0 0 1000 620" role="img" aria-label="Network map with live link load"></svg>
+    <div class="legend">
+      <span><i style="background:var(--srv)"></i>Server / honeypot</span>
+      <span><i style="background:var(--user)"></i>Legitimate user</span>
+      <span><i style="background:var(--att)"></i>Attacker</span>
+      <span><i style="background:var(--sw)"></i>Switch</span>
+      <span><b style="border-color:var(--idle)"></b>idle</span>
+      <span><b style="border-color:#f0a43a"></b>busy</span>
+      <span><b style="border-color:#ff4d4d"></b>flooded</span>
+    </div>
+  </section>
+  <div class="c5" style="display:flex;flex-direction:column;gap:12px;min-width:0">
+    <section class="card">
+      <h2>Source-IP entropy at the server switch (Tsobdjou et al. 2022)</h2>
+      <p class="hint">Drops when a few sources send most packets. Alert = E below the dynamic threshold δ and a connection above S.</p>
+      <div class="stats">
+        <div><span>Entropy E</span><b id="sE">–</b></div>
+        <div><span>Threshold δ</span><b id="sD">–</b></div>
+        <div><span>Connection limit S</span><b id="sS">–</b></div>
+        <div><span>Detector</span><b id="sPhase">–</b></div>
+      </div>
+      <canvas id="cEnt" height="190"></canvas>
+      <div class="legend">
+        <span><b style="border-color:var(--user)"></b>E capture</span>
+        <span><b class="dash" style="border-color:var(--ink)"></b>δ</span>
+        <span><b style="border-color:#2ec4b6"></b>E ONOS stats</span>
+        <span><b class="dot" style="border-color:#ff9f1c"></b>E sFlow</span>
+      </div>
+    </section>
+    <section class="card">
+      <h2>Packets per second reaching the server, by source</h2>
+      <p class="hint">sFlow samples (1-in-<span id="samp">64</span>) scaled back up. Markers: attack ▲ alert ◆ blocked ■.</p>
+      <canvas id="cSrc" height="170"></canvas>
+      <div class="legend" id="srcLegend"></div>
+    </section>
+  </div>
+
+  <!-- user impact, events, alerts -->
+  <section class="card c4">
+    <h2>What normal users experience</h2>
+    <p class="hint">Share of page requests that succeed, and page load time (users u1, u2, u3, ext1).</p>
+    <canvas id="cUsers" height="170"></canvas>
+    <div class="legend"><span><b style="border-color:var(--ok)"></b>requests served (%)</span><span><b class="dash" style="border-color:var(--warn)"></b>load time (ms, right axis)</span></div>
+    <table style="margin-top:6px"><thead><tr><th>User</th><th class="num">Served</th><th class="num">Load time</th><th>Status</th></tr></thead><tbody id="userTbl"><tr><td colspan="4" class="empty">Demo mode only.</td></tr></tbody></table>
+  </section>
+  <section class="card c4">
+    <h2>Timeline</h2>
+    <p class="hint">Attack, detection and prevention events, newest first.</p>
+    <div class="feed" id="feed"><div class="empty">No events yet.</div></div>
+  </section>
+  <section class="card c4">
+    <h2>Alerts: attack connections</h2>
+    <p class="hint">Detector module 4: connection, packets in the window, thresholds.</p>
+    <table><thead><tr><th>Time</th><th>Det.</th><th>Connection</th><th class="num">Pkts</th><th class="num">E</th><th class="num">δ</th></tr></thead>
+    <tbody id="alerts"><tr><td colspan="6" class="empty">No alerts yet.</td></tr></tbody></table>
+  </section>
+  <section class="card c12">
+    <h2>Top talkers (sFlow, whole network)</h2>
+    <table><thead><tr><th>Source</th><th>Destination</th><th class="num">Packets/s</th><th class="num">Share</th></tr></thead>
+    <tbody id="talkers"><tr><td colspan="4" class="empty">Waiting for sFlow data…</td></tr></tbody></table>
+  </section>
+</main>
+<script>
+'use strict';
+const SPAN = 300;
+let topo = null, byIp = {}, nodeById = {}, ctl = null, ctlOk = false, lastLoad = null;
+const hist = {src:{}, sflowE:[], pps:[]};
+let det = {capture:null, onos:null};
+const host = location.hostname || 'localhost';
+const $ = id => document.getElementById(id);
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const COLOR = k => css({user:'--user', attacker:'--att', server:'--srv', switch:'--sw'}[k] || '--sw');
+function fmtRate(bps){ if(bps>=1e6) return (bps/1e6).toFixed(1)+' Mbit/s'; if(bps>=1e3) return (bps/1e3).toFixed(0)+' kbit/s'; return bps.toFixed(0)+' bit/s'; }
+function fmtNum(v,d){ return (v===null||v===undefined||isNaN(v)) ? '–' : Number(v).toFixed(d); }
+function fmtK(v){ return v>=1000 ? (v/1000).toFixed(v>=10000?0:1)+'k' : Math.round(v).toString(); }
+function hhmmss(t){ return new Date(t*1000).toTimeString().slice(0,8); }
+function nameOf(ip){ const n = byIp[ip]; return n ? n.id : ip; }
+function kindOf(ip){ const n = byIp[ip]; return n ? n.kind : 'other'; }
+async function getJSON(url){ const r = await fetch(url, {cache:'no-store'}); if(!r.ok) throw new Error(r.status); return r.json(); }
+async function post(path, body){ if (SRC.mode === 'replay') return; try { await fetch(ctlBase()+path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body||{})}); } catch(e){} pollCtl(); }
+function setPill(id, cls, text){ const e=$(id); e.className='pill '+cls; e.textContent=text; }
+function mix(a,b,t){ const pa=[1,3,5].map(i=>parseInt(a.substr(i,2),16)), pb=[1,3,5].map(i=>parseInt(b.substr(i,2),16)); return '#'+pa.map((v,i)=>Math.round(v+(pb[i]-v)*t).toString(16).padStart(2,'0')).join(''); }
+
+// ------------------------------------------------------------------ data source
+// local  : page served by sFlow-RT inside the VM (:8008), data fetched directly
+// remote : page on GitHub Pages; everything goes through demo_control.py's /proxy routes
+// replay : recorded session (session.json) when no live demo is reachable
+const SRC = {mode: location.port === '8008' ? 'local' : 'remote', api: null, rp: null};
+const ctlBase = () => SRC.mode === 'local' ? 'http://'+host+':'+topo.control_port : SRC.api;
+async function getSflow(path){
+  if (SRC.mode === 'replay') return replayGet('sflow', path);
+  return getJSON(SRC.mode === 'local' ? path : SRC.api+'/proxy/sflow'+path);
+}
+async function getDet(src){
+  if (SRC.mode === 'replay') return replayGet('det', src);
+  return getJSON(SRC.mode === 'local' ? 'http://'+host+':'+topo.status_ports[src]+'/status' : SRC.api+'/proxy/det/'+src);
+}
+async function getCtl(){
+  if (SRC.mode === 'replay') return replayGet('ctl');
+  return getJSON(ctlBase()+'/state');
+}
+async function getTopo(){
+  if (SRC.mode === 'replay') return SRC.rp.topo;
+  return getJSON(SRC.mode === 'local' ? 'topo.json?'+Date.now() : SRC.api+'/proxy/topo');
+}
+// --- replay of a recorded session: frames are re-timed to "now" and loop
+function replayFrame(){
+  const r = SRC.rp, now = Date.now()/1000, f0 = r.frames[0].t, span = r.frames[r.frames.length-1].t - f0;
+  if (r.offset == null || now - r.offset - f0 > span){ r.offset = now - f0; r.i = 0; hist.src = {}; hist.sflowE = []; }
+  const t = now - r.offset; while (r.i < r.frames.length-1 && r.frames[r.i+1].t <= t) r.i++;
+  return r.frames[r.i];
+}
+function sh(v){ return v == null ? v : v + SRC.rp.offset; }
+function replayGet(kind, arg){
+  const f = replayFrame(), o = SRC.rp.offset;
+  if (kind === 'sflow'){
+    const name = (arg.match(/activeflows\/ALL\/([^/]+)/)||[])[1], v = f.sflow[name];
+    if (!v) return [];
+    return Array.isArray(v) ? v : Object.entries(v).map(([key,value])=>({key, value}));
+  }
+  if (kind === 'det'){
+    const d = f.det && f.det[arg]; if (!d) throw new Error('none');
+    const c = JSON.parse(JSON.stringify(d));
+    c.windows.forEach(w=>{ w.t = sh(w.t); }); c.alerts.forEach(a=>{ a.detect_ts = sh(a.detect_ts); });
+    c.meta.t0 = sh(c.meta.t0); c.now = sh(c.now); return c;
+  }
+  const c = JSON.parse(JSON.stringify(f.ctl)); if (!c) throw new Error('none');
+  c.now = sh(c.now); if (c.attack) c.attack.start = sh(c.attack.start);
+  if (c.episode){ const e = c.episode; e.start = sh(e.start); e.end = sh(e.end); e.detect = sh(e.detect);
+    for (const k in e.mitigate) e.mitigate[k] = sh(e.mitigate[k]); }
+  for (const k in c.blocked) c.blocked[k].since = sh(c.blocked[k].since);
+  c.events.forEach(e=>{ e.t = sh(e.t); }); c.user_series.forEach(p=>{ p[0] = sh(p[0]); });
+  return c;
+}
+function modeBar(html){ const b = $('modeBar'); b.style.display = html ? 'flex' : 'none'; b.innerHTML = html || ''; }
+function connectBar(msg){
+  modeBar(`<span>${msg}</span>
+    <input id="apiIn" value="${SRC.api || 'http://localhost:8012'}" style="font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:4px 8px;min-width:240px">
+    <button id="apiGo">Connect to live demo</button><button id="rpGo">Play recorded session</button>
+    <span style="color:var(--muted)">Live needs <code>sudo python3 sflow_dashboard.py</code> running; from Windows forward port 8012 to the VM.</span>`);
+  $('apiGo').onclick = () => { try{ localStorage.setItem('ddos-api', $('apiIn').value.trim()); }catch(e){} location.search = '?api='+encodeURIComponent($('apiIn').value.trim()); };
+  $('rpGo').onclick = () => { location.search = '?replay=1'; };
+}
+async function chooseSource(){
+  if (SRC.mode === 'local') return true;
+  const q = new URLSearchParams(location.search);
+  let saved = null; try { saved = localStorage.getItem('ddos-api'); } catch(e){}
+  SRC.api = (q.get('api') || saved || 'http://localhost:8012').replace(/\/$/, '');
+  if (!q.has('replay')){
+    try { await getJSON(SRC.api+'/proxy/topo'); SRC.mode = 'remote';
+      modeBar(`<span class="tag ok">LIVE</span><span>connected to ${SRC.api}</span><button id="rpGo">Play recorded session</button>`);
+      $('rpGo').onclick = () => { location.search = '?replay=1'; }; return true; } catch(e){}
+  }
+  try { SRC.rp = await getJSON('session.json'); } catch(e){ connectBar('No live demo found at '+SRC.api+' and no recorded session.'); return false; }
+  SRC.mode = 'replay';
+  connectBar(`<span class="tag blk">RECORDED</span> ${SRC.rp.label} (${SRC.rp.frames.length} s, looping). Buttons are disabled.`);
+  return true;
+}
+
+// ------------------------------------------------------------------ theme
+$('theme').onclick = () => { const r=document.documentElement; r.dataset.theme = r.dataset.theme==='dark'?'light':'dark'; try{localStorage.setItem('ddos-theme', r.dataset.theme);}catch(e){} redraw(); };
+try { const t = localStorage.getItem('ddos-theme'); if (t) document.documentElement.dataset.theme = t; } catch(e){}
+
+// ------------------------------------------------------------------ map
+function drawMap(load){
+  lastLoad = load;
+  const svg = $('map'); const W = 1000, H = 620, P = n => [n.x*W, n.y*H];
+  const idle = css('--idle'), blocked = (ctl && ctl.blocked) || {};
+  let s = '';
+  for (const l of topo.links){
+    const a = nodeById[l.a], b = nodeById[l.b]; if(!a||!b) continue;
+    const [x1,y1] = P(a), [x2,y2] = P(b);
+    const bps = load ? linkBps(l, load) : 0;
+    const util = l.bw ? bps/(l.bw*1e6) : 0;
+    const lvl = bps<=0 ? 0 : Math.min(1, Math.max(0, (Math.log10(bps)-4)/3.5));
+    const col = lvl<=0 ? idle : lvl<0.5 ? mix(idle.length===7?idle:'#3a4757','#f0a43a',lvl*2) : mix('#f0a43a','#ff4d4d',(lvl-0.5)*2);
+    const w = 1.4 + 6*lvl + (util>0.8?2:0);
+    const hostEnd = [a,b].find(n=>n.kind!=='switch'); const cut = hostEnd && blocked[hostEnd.id] && blocked[hostEnd.id].action==='block';
+    const anim = lvl>0.35 ? ` class="flow" style="animation-duration:${(1.6-1.2*lvl).toFixed(2)}s"` : '';
+    const tip = l.a+' – '+l.b+': '+fmtRate(bps)+(l.bw?' ('+Math.round(util*100)+'% of '+l.bw+' Mbit/s)':'');
+    s += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${cut?idle:col}" stroke-width="${w.toFixed(1)}" stroke-linecap="round"${anim}${cut?' stroke-dasharray="3 5"':''}><title>${tip}</title></line>`;
+  }
+  // redirect arrows
+  const hp = topo.nodes.find(n=>n.id==='hpot');
+  for (const [h,b] of Object.entries(blocked)) if (b.action==='redirect' && hp && nodeById[h]){
+    const [x1,y1] = P(nodeById[h]), [x2,y2] = P(hp), mx=(x1+x2)/2, my=Math.min(y1,y2)-80;
+    s += `<path d="M${x1},${y1} Q${mx},${my} ${x2},${y2}" fill="none" stroke="${css('--srv')}" stroke-width="2.5" class="flow" style="animation-duration:.9s"><title>${h} redirected to the honeypot</title></path>`;
+  }
+  const flagged = flaggedIps();
+  for (const n of topo.nodes){
+    const [x,y] = P(n);
+    if (n.kind==='switch'){
+      const r = n.server_switch ? 8 : 5.5;
+      s += `<circle cx="${x}" cy="${y}" r="${r}" fill="${n.server_switch?css('--ink'):css('--sw')}" stroke="${css('--card')}" stroke-width="1.5"><title>${n.label}${n.server_switch?' (detector here)':''}</title></circle>`;
+      if (n.server_switch) s += `<text x="${x-10}" y="${y+21}" font-size="13" text-anchor="end" fill="${css('--ink')}" font-weight="600">${n.label} (detector)</text>`;
+      else if (topo.topo!=='att') s += `<text x="${x+9}" y="${y-8}" font-size="12.5" fill="${css('--muted')}">${n.label}</text>`;
+      else if (!topo.nodes.some(h=>h.kind!=='switch' && h.sw===n.id)) s += `<text x="${x+7}" y="${y-6}" font-size="11" fill="${css('--muted')}" opacity=".75">${n.label}</text>`;
+    } else {
+      const b = blocked[n.id], hot = flagged.has(n.ip) && !b, c = COLOR(n.kind);
+      if (hot) s += `<circle cx="${x}" cy="${y}" r="17" fill="none" stroke="${css('--att')}" stroke-width="3"><animate attributeName="r" values="12;20;12" dur="1.1s" repeatCount="indefinite"/></circle>`;
+      s += `<circle cx="${x}" cy="${y}" r="10" fill="${b?css('--card2'):c}" stroke="${b?c:css('--card')}" stroke-width="2.5"><title>${n.id} ${n.ip} – ${n.role}</title></circle>`;
+      if (b && b.action==='block') s += `<path d="M${x-7},${y-7} L${x+7},${y+7} M${x+7},${y-7} L${x-7},${y+7}" stroke="${css('--warn')}" stroke-width="3" stroke-linecap="round"/>`;
+      const city = topo.topo==='att' && n.role.includes(',') ? ' '+n.role.split(',').pop().trim() : '';
+      const tag = b ? (b.action==='block'?' · BLOCKED':' · → honeypot') : hot ? ' · ALERT' : '';
+      s += `<text x="${x}" y="${y+26}" font-size="13" font-weight="650" text-anchor="middle" fill="${b?css('--warn'):c}">${n.id}${city}${tag}</text>`;
+    }
+  }
+  svg.innerHTML = s;
+  if (!svg._fit){ const xs = topo.nodes.map(n=>n.x*W), ys = topo.nodes.map(n=>n.y*H);
+    const x0=Math.min(...xs)-95, x1=Math.max(...xs)+155, y0=Math.min(...ys)-60, y1=Math.max(...ys)+45;
+    svg.setAttribute('viewBox', [x0,y0,x1-x0,y1-y0].map(v=>v.toFixed(0)).join(' ')); svg._fit = true; }
+}
+function linkBps(l, load){
+  const i = k => (k==null ? 0 : (load.inp[k]||0)), o = k => (k==null ? 0 : (load.out[k]||0));
+  return 8*(Math.max(o(l.a_if), i(l.b_if)) + Math.max(o(l.b_if), i(l.a_if)));
+}
+
+// ------------------------------------------------------------------ charts
+function chart(canvas, series, opt){
+  const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth;
+  if (!canvas._h) canvas._h = canvas.height; const H = canvas._h;
+  canvas.width = W*dpr; canvas.height = H*dpr;
+  const g = canvas.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0);
+  const L = 44, R = opt.y2 ? 44 : 8, T = 16, B = 20;
+  g.clearRect(0,0,W,H);
+  const now = Date.now()/1000, t0 = now-SPAN, X = t => L + (t-t0)/SPAN*(W-L-R);
+  const scale = (ser, given) => { if (given!=null) return given; let m = 1; ser.forEach(s=>s.pts.forEach(p=>{ if(p[0]>=t0 && p[1]>m) m=p[1]; })); return niceMax(m); };
+  const ymax = scale(series.filter(s=>!s.y2), opt.ymax), ymin = opt.ymin||0;
+  const Y = v => T + (1-(v-ymin)/(ymax-ymin))*(H-T-B);
+  const y2max = opt.y2 ? scale(series.filter(s=>s.y2), opt.y2max) : 1, Y2 = v => T + (1-v/y2max)*(H-T-B);
+  (opt.shade||[]).forEach(([a,b]) => { if(b<t0) return; g.fillStyle=css('--shade'); g.fillRect(X(Math.max(a,t0)), T, Math.max(2,X(b)-X(Math.max(a,t0))), H-T-B); });
+  g.strokeStyle=css('--grid'); g.lineWidth=1; g.fillStyle=css('--muted'); g.font='11.5px system-ui,sans-serif'; g.textBaseline='middle';
+  for (let i=0;i<=4;i++){ const v = ymin+(ymax-ymin)*i/4, y = Y(v); g.beginPath(); g.moveTo(L,y); g.lineTo(W-R,y); g.stroke(); g.textAlign='right'; g.fillText(opt.fmt?opt.fmt(v):v.toFixed(1), L-6, y);
+    if (opt.y2){ g.textAlign='left'; g.fillText(fmtK(y2max*i/4), W-R+6, y); } }
+  g.textAlign='center'; g.textBaseline='top';
+  for (let s=0;s<=SPAN;s+=60) g.fillText(s===SPAN?'now':'-'+(SPAN-s)+'s', X(t0+s), H-B+5);
+  // event markers
+  for (const e of (opt.events||[])){ if (e.t<t0) continue; const x = X(e.t); g.strokeStyle=e.c; g.globalAlpha=.8; g.setLineDash([3,3]); g.beginPath(); g.moveTo(x,T); g.lineTo(x,H-B); g.stroke(); g.setLineDash([]); g.globalAlpha=1;
+    g.fillStyle=e.c; g.font='bold 11px system-ui'; g.textBaseline='top'; g.fillText(e.m, x, 1); }
+  for (const s of series){
+    const Yf = s.y2 ? Y2 : Y, top = s.y2 ? y2max : ymax;
+    const pts = s.pts.filter(p=>p[0]>=t0-10 && p[1]!=null && !isNaN(p[1])); if (!pts.length) continue;
+    g.strokeStyle=s.color; g.lineWidth=s.width||2; g.setLineDash(s.dash||[]); g.beginPath();
+    pts.forEach((p,k)=>{ const x=X(Math.max(p[0],t0)), y=Yf(Math.min(Math.max(p[1],ymin),top)); k?g.lineTo(x,y):g.moveTo(x,y); });
+    g.stroke(); g.setLineDash([]);
+    if (s.markers) pts.filter(p=>p[2]).forEach(p=>{ g.fillStyle=css('--att'); g.beginPath(); g.arc(X(p[0]),Yf(p[1]),3.5,0,7); g.fill(); });
+  }
+}
+function niceMax(v){ const p = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1,2,2.5,5,10]) if (v <= m*p) return m*p; return 10*p; }
+function eventMarks(){
+  if (!ctl) return [];
+  const M = {attack:['▲','--att'], stop:['▽','--muted'], detect:['◆','--warn'], block:['■','--ok'], redirect:['■','--srv'], release:['○','--user']};
+  return ctl.events.filter(e=>M[e.kind]).map(e=>({t:e.t, m:M[e.kind][0], c:css(M[e.kind][1])}));
+}
+
+// ------------------------------------------------------------------ sFlow
+async function pollSflow(){
+  const now = Date.now()/1000;
+  try {
+    const q = '/json?maxFlows=500&minValue=0&aggMode=max';
+    const [src, srvOut, inp, out, pairs] = await Promise.all([
+      getSflow('/activeflows/ALL/dd_src'+q), getSflow('/activeflows/ALL/dd_srvout'+q),
+      getSflow('/activeflows/ALL/dd_in'+q), getSflow('/activeflows/ALL/dd_out'+q),
+      getSflow('/activeflows/ALL/dd_pairs/json?maxFlows=8&minValue=0.5&aggMode=max')]);
+    setPill('pSflow','ok','sFlow-RT · '+(src.length+inp.length)+' flows');
+    const seen = new Set();
+    for (const f of src){ seen.add(f.key); (hist.src[f.key] = hist.src[f.key]||[]).push([now, f.value]); }
+    for (const k in hist.src){ if(!seen.has(k)) hist.src[k].push([now, 0]); hist.src[k] = hist.src[k].filter(p=>p[0]>now-SPAN-5); }
+    const rates = src.map(f=>f.value).filter(v=>v>0), so = srvOut.reduce((a,f)=>a+f.value,0); if (so>0) rates.push(so);
+    hist.sflowE.push([now, entropy(rates)]); hist.sflowE = hist.sflowE.filter(p=>p[0]>now-SPAN-5);
+    const total = src.reduce((a,f)=>a+f.value,0), att = src.filter(f=>kindOf(f.key)==='attacker').reduce((a,f)=>a+f.value,0);
+    $('kPps').textContent = fmtK(total); $('kShare').textContent = total ? Math.round(100*att/total)+' %' : '–';
+    $('kShare').style.color = total && att/total>0.5 ? css('--att') : '';
+    const load = {inp:{}, out:{}}; inp.forEach(f=>{ load.inp[f.key]=f.value; }); out.forEach(f=>{ load.out[f.key]=f.value; });
+    drawMap(load); drawTalkers(pairs);
+  } catch(e){ setPill('pSflow','bad','sFlow-RT unreachable'); drawMap(null); }
+  drawSrcChart();
+}
+function entropy(r){ const n=r.length, s=r.reduce((a,b)=>a+b,0); if(!s) return null; if(n<2) return 0; let h=0; r.forEach(v=>{ const p=v/s; if(p>0) h-=p*Math.log2(p); }); return h/Math.log2(n); }
+
+// ------------------------------------------------------------------ detectors
+async function pollDetectors(){
+  for (const src of ['capture','onos']){ try { det[src] = await getDet(src); } catch(e){ det[src] = null; } }
+  for (const [src,id,label] of [['capture','pCap','capture'],['onos','pOnos','ONOS']]){
+    const d = det[src];
+    if (!d){ setPill(id,'',label+' detector off'); continue; }
+    const w = d.windows[d.windows.length-1];
+    if (!w) setPill(id,'warn',label+': starting');
+    else if (w.phase!=='test') setPill(id,'warn',label+': learning '+(w.n_learn||0)+'/'+d.meta.N);
+    else setPill(id, w.suspicious?'bad':'ok', label+(w.suspicious?': SUSPICIOUS':': armed'));
+  }
+  const c = det.capture || det.onos;
+  if (c && c.windows.length){
+    const w = c.windows[c.windows.length-1];
+    $('sE').textContent = fmtNum(w.E,3); $('sD').textContent = fmtNum(w.delta,3); $('sS').textContent = fmtNum(w.S,0);
+    $('kEnt').textContent = fmtNum(w.E,2)+' / '+fmtNum(w.delta,2);
+    $('kEnt').style.color = w.suspicious ? css('--att') : '';
+    $('sPhase').textContent = w.phase!=='test' ? 'learning' : (w.suspicious ? 'suspicious' : 'armed');
+    $('sPhase').style.color = w.phase!=='test' ? css('--warn') : (w.suspicious ? css('--att') : css('--ok'));
+  }
+  const recent = flaggedIps();
+  if (recent.size) setPill('pAttack','bad','ATTACK: '+[...recent].map(nameOf).join(', ')); else setPill('pAttack','','no alert');
+  drawEntChart(); drawAlerts();
+}
+function flaggedIps(){
+  const s = new Set(), now = Date.now()/1000;
+  for (const d of [det.capture, det.onos]){ if(!d) continue; const win = 3*(d.meta.dT||4);
+    d.alerts.forEach(a=>{ if (now-a.detect_ts < win) [a.src,a.dst].forEach(ip=>{ if(ip!==topo.server_ip) s.add(ip); }); }); }
+  return s;
+}
+
+// ------------------------------------------------------------------ control (demo)
+async function pollCtl(){
+  try { ctl = await getCtl(); if(!ctlOk){ ctlOk = true; buildControls(); if (SRC.mode==='replay') document.querySelectorAll('#attackBody button,#prevBody button,#attackBody select,#prevBody select,#attackBody input').forEach(b=>b.disabled=true); } }
+  catch(e){ ctl = null; if (ctlOk){ ctlOk=false; $('attackBody').innerHTML = $('prevBody').innerHTML = '<div class="off">Control service not reachable.</div>'; } }
+  updateControls(); drawUsers(); drawFeed(); kpisFromCtl();
+}
+function buildControls(){
+  const bots = (ctl.attackers||[]).map(b=>`<label class="chk"><input type="checkbox" value="${b}" checked>${b} <span style="color:var(--muted)">${(nodeById[b]||{}).ip||''}</span></label>`).join('');
+  $('attackBody').innerHTML = `
+    <div class="row"><label>Type</label><div class="seg" id="aType"><button data-v="syn" class="on">SYN flood</button><button data-v="icmp">ICMP flood</button><button data-v="udp">UDP flood</button></div></div>
+    <div class="row"><label>Rate</label><select id="aRate"><option value="200">200 pkt/s per bot</option><option value="1000" selected>1,000 pkt/s per bot</option><option value="5000">5,000 pkt/s per bot</option><option value="10000">10,000 pkt/s per bot</option><option value="0">max (--flood)</option></select></div>
+    <div class="row"><label>Bots</label><span id="aBots" style="display:flex;gap:6px;flex-wrap:wrap">${bots}</span></div>
+    <div class="row" style="margin-top:10px"><button class="danger" id="aStart">Launch attack</button><button id="aStop">Stop</button><span id="aState" style="color:var(--muted)"></span></div>
+    <p class="hint" style="margin:12px 0 4px">Command each bot runs (in its Mininet namespace):</p>
+    <pre id="aCmd" style="margin:0;padding:10px 12px;background:var(--card2);border:1px solid var(--line);border-radius:8px;font:12.5px ui-monospace,Consolas,monospace;white-space:pre-wrap;color:var(--ink)"></pre>
+    <p class="hint" id="aExplain" style="margin:8px 0 0"></p>`;
+  const EXPL = {syn:'TCP packets with only the SYN flag to port 80: the server answers each with a SYN-ACK and keeps a half-open connection, filling its connection queue.',
+                icmp:'ICMP echo requests (pings): the server answers each one, using bandwidth and CPU on the server and its link.',
+                udp:'UDP packets to port 53: the server answers each with an ICMP "port unreachable", using bandwidth and CPU.'};
+  const showCmd = () => { const t = $('aType').querySelector('.on').dataset.v, pps = +$('aRate').value;
+    const flag = {syn:'-S -p 80', icmp:'-1', udp:'--udp -p 53'}[t], rate = pps ? '-i u'+Math.round(1e6/pps) : '--flood';
+    const bots = [...$('aBots').querySelectorAll('input:checked')].map(i=>i.value);
+    $('aCmd').textContent = (bots.length?bots:['(no bot)']).map(b=>b+'> hping3 '+flag+' '+rate+' '+topo.server_ip).join('\n');
+    $('aExplain').textContent = EXPL[t] + (pps ? ' Total: '+(pps*bots.length).toLocaleString()+' packets/s.' : ' As fast as the host can send.'); };
+  $('aType').addEventListener('click', ()=>setTimeout(showCmd)); $('aRate').onchange = showCmd; $('aBots').onchange = showCmd; showCmd();
+  $('aType').querySelectorAll('button').forEach(b=>b.onclick=()=>{ $('aType').querySelectorAll('button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); });
+  $('aStart').onclick = () => post('/attack', {type: $('aType').querySelector('.on').dataset.v, pps: +$('aRate').value,
+      bots: [...$('aBots').querySelectorAll('input:checked')].map(i=>i.value)});
+  $('aStop').onclick = () => post('/stop');
+  $('prevBody').innerHTML = `
+    <div class="row"><label>Mode</label><div class="seg prev" id="pMode"><button data-v="off">Off (detect only)</button><button data-v="block">Auto block</button><button data-v="redirect">Auto redirect</button></div></div>
+    <div class="row"><label>Release</label><select id="pQ"><option value="30">after 30 s</option><option value="60">after 60 s</option><option value="120">after 120 s</option><option value="0">manually</option></select><button id="pRel">Release all</button></div>
+    <table style="margin-top:6px"><thead><tr><th>Host</th><th>IP</th><th>Status</th><th class="num">ONOS time</th><th></th></tr></thead><tbody id="hostTbl"></tbody></table>`;
+  $('pMode').querySelectorAll('button').forEach(b=>b.onclick=()=>post('/mode', {mode:b.dataset.v, quarantine:+$('pQ').value}));
+  $('pQ').onchange = () => post('/mode', {mode: ctl.mode, quarantine:+$('pQ').value});
+  $('pRel').onclick = () => post('/release', {host:'all'});
+  $('pQ').value = String(ctl.quarantine);
+}
+function updateControls(){
+  if (!ctl || !ctlOk) return;
+  const a = ctl.attack;
+  $('aState').innerHTML = a ? `<span class="tag att">${a.type.toUpperCase()} from ${a.bots.join(', ')} · ${Math.round(ctl.now-a.start)} s</span>` : 'idle';
+  $('aStart').disabled = !!a || SRC.mode === 'replay';
+  $('pMode').querySelectorAll('button').forEach(b=>b.classList.toggle('on', b.dataset.v===ctl.mode));
+  const hosts = [...(ctl.attackers||[]), ...(ctl.legit||[])];
+  $('hostTbl').innerHTML = hosts.map(h=>{ const b = ctl.blocked[h], n = nodeById[h]||{};
+    const st = b ? `<span class="tag blk">${b.action==='block'?'blocked':'→ honeypot'}</span>` : `<span class="tag ok">open</span>`;
+    const btn = b ? `<button data-h="${h}" data-a="release">Release</button>` : `<button data-h="${h}" data-a="block">Block</button>`;
+    return `<tr><td><span class="tag ${n.kind==='attacker'?'att':'user'}">${h}</span></td><td>${n.ip||''}</td><td>${st}</td><td class="num">${b?Math.round(b.onos_ms)+' ms':''}</td><td>${btn}</td></tr>`; }).join('');
+  if (SRC.mode === 'replay') $('hostTbl').querySelectorAll('button').forEach(b=>b.disabled=true);
+  $('hostTbl').querySelectorAll('button').forEach(b=>b.onclick=()=>b.dataset.a==='release'?post('/release',{host:b.dataset.h}):post('/block',{host:b.dataset.h, action: ctl.mode==='redirect'?'redirect':'block'}));
+}
+function kpisFromCtl(){
+  const ep = ctl && ctl.episode;
+  $('kDet').textContent = ep && ep.detect_delay_s!=null ? ep.detect_delay_s.toFixed(1)+' s' : '–';
+  $('kMit').textContent = ep && ep.mitigate_delay_s!=null ? ep.mitigate_delay_s.toFixed(1)+' s' : '–';
+  const bl = ctl ? Object.values(ctl.blocked) : [];
+  $('kMitS').textContent = bl.length ? 'ONOS intent change: '+Math.round(bl.reduce((a,b)=>a+b.onos_ms,0)/bl.length)+' ms' : 'attack start → blocked';
+  $('kBlk').textContent = ctl ? bl.length : '–';
+  const fp = bl.filter(b=>b.legit).length; $('kBlkS').textContent = 'false positives: '+(ctl?fp:'–');
+  $('kBlkS').style.color = fp ? css('--att') : '';
+  const us = ctl ? Object.values(ctl.users).filter(u=>u.ok_pct!=null) : [];
+  $('kOk').textContent = us.length ? Math.round(us.reduce((a,u)=>a+u.ok_pct,0)/us.length)+' %' : '–';
+  const ls = us.filter(u=>u.latency_ms!=null);
+  $('kLat').textContent = ls.length ? Math.round(ls.reduce((a,u)=>a+u.latency_ms,0)/ls.length)+' ms' : '–';
+  $('kOk').style.color = us.length && us.reduce((a,u)=>a+u.ok_pct,0)/us.length < 90 ? css('--att') : '';
+}
+function drawUsers(){
+  if (!ctl){ chart($('cUsers'), [], {ymin:0, ymax:100}); return; }
+  const s = ctl.user_series || [];
+  chart($('cUsers'), [{color:css('--ok'), width:2.5, pts:s.map(p=>[p[0],p[1]])},
+                      {color:css('--warn'), dash:[5,4], width:2, y2:true, pts:s.map(p=>[p[0],p[2]])}],
+        {ymin:0, ymax:100, y2:true, fmt:v=>v.toFixed(0)+'%', events:eventMarks()});
+  $('userTbl').innerHTML = Object.entries(ctl.users).map(([h,u])=>{ const b = ctl.blocked[h];
+    return `<tr><td><span class="tag user">${h}</span></td><td class="num">${u.ok_pct==null?'–':Math.round(u.ok_pct)+' %'}</td><td class="num">${u.latency_ms==null?'–':Math.round(u.latency_ms)+' ms'}</td><td>${b?'<span class="tag blk">blocked (false positive)</span>':'<span class="tag ok">ok</span>'}</td></tr>`; }).join('');
+}
+function drawFeed(){
+  if (!ctl){ return; }
+  const C = {attack:'--att', stop:'--muted', detect:'--warn', block:'--ok', redirect:'--srv', release:'--user', mode:'--muted'};
+  const ev = ctl.events.slice().reverse();
+  $('feed').innerHTML = ev.length ? ev.map(e=>`<div><span class="dot" style="background:${css(C[e.kind]||'--muted')}"></span><time>${hhmmss(e.t)}</time><span>${e.text}</span></div>`).join('') : '<div class="empty">No events yet.</div>';
+}
+
+// ------------------------------------------------------------------ panels
+function drawEntChart(){
+  const series = [], shade = [], c = det.capture, o = det.onos;
+  if (c){ series.push({color:css('--user'), width:2.5, markers:true, pts:c.windows.map(w=>[w.t, w.E, w.suspicious && w.phase==='test'])});
+          series.push({color:css('--ink'), dash:[6,4], width:1.6, pts:c.windows.filter(w=>w.delta!=null).map(w=>[w.t, w.delta])});
+          c.windows.forEach(w=>{ if(w.suspicious) shade.push([w.t-(c.meta.dT||4), w.t]); }); }
+  if (o) series.push({color:'#2ec4b6', width:2, pts:o.windows.map(w=>[w.t, w.E])});
+  series.push({color:'#ff9f1c', dash:[2,3], width:2, pts:hist.sflowE});
+  chart($('cEnt'), series, {ymin:0, ymax:1, shade, fmt:v=>v.toFixed(2), events:eventMarks()});
+}
+function drawSrcChart(){
+  const keys = Object.keys(hist.src).sort((a,b)=>kindOf(a).localeCompare(kindOf(b))||a.localeCompare(b));
+  const pal = {attacker:['#ff5d73','#ff8c42','#e84393'], user:['#4ea1ff','#7cc6fe','#2ec4b6','#a0c4ff'], other:['#93a1b1']}, used = {attacker:0,user:0,other:0}, series = [], leg = [];
+  for (const k of keys){ const kind = kindOf(k)==='attacker'?'attacker':(kindOf(k)==='user'?'user':'other'), col = pal[kind][used[kind]++ % pal[kind].length];
+    series.push({color:col, width: kind==='attacker'?2.5:1.8, pts:hist.src[k]}); leg.push(`<span><b style="border-color:${col}"></b>${nameOf(k)}</span>`); }
+  $('srcLegend').innerHTML = leg.join('') || '<span>no traffic to the server yet</span>';
+  chart($('cSrc'), series, {ymin:0, fmt:fmtK, events:eventMarks()});
+}
+function drawAlerts(){
+  const rows = [];
+  for (const [src,d] of [['cap',det.capture],['ONOS',det.onos]]) if (d) d.alerts.forEach(a=>rows.push([src,a]));
+  rows.sort((x,y)=>y[1].detect_ts-x[1].detect_ts);
+  $('alerts').innerHTML = rows.length ? rows.slice(0,9).map(([src,a])=>{ const att = kindOf(a.src)==='server' ? a.dst : a.src, cls = kindOf(att)==='attacker'?'att':'user';
+    return `<tr><td>${hhmmss(a.detect_ts)}</td><td>${src}</td><td><span class="tag ${cls}">${nameOf(att)}</span> → <span class="tag srv">srv</span></td><td class="num">${a.packets}</td><td class="num">${fmtNum(a.entropy,2)}</td><td class="num">${fmtNum(a.delta,2)}</td></tr>`; }).join('')
+    : '<tr><td colspan="6" class="empty">No alerts yet.</td></tr>';
+}
+function drawTalkers(pairs){
+  const tot = pairs.reduce((a,f)=>a+f.value,0) || 1, cls = k => k==='attacker'?'att':(k==='server'?'srv':'user');
+  $('talkers').innerHTML = pairs.length ? pairs.map(f=>{ const [s,d] = f.key.split(',');
+    return `<tr><td><span class="tag ${cls(kindOf(s))}">${nameOf(s)}</span> ${s}</td><td><span class="tag ${cls(kindOf(d))}">${nameOf(d)}</span> ${d}</td><td class="num">${fmtK(f.value)}</td><td class="num">${Math.round(100*f.value/tot)} %</td></tr>`; }).join('')
+    : '<tr><td colspan="4" class="empty">No traffic sampled yet.</td></tr>';
+}
+function redraw(){ if(!topo) return; drawMap(lastLoad); drawSrcChart(); drawEntChart(); drawUsers(); }
+
+// ------------------------------------------------------------------ start
+async function start(){
+  if (!(await chooseSource())) return;
+  try { topo = await getTopo(); }
+  catch(e){ $('topoName').textContent = 'topo.json not found - start with sflow_dashboard.py or run_detection.py --dashboard'; return; }
+  topo.control_port = topo.control_port || 8012;
+  topo.nodes.forEach(n=>{ nodeById[n.id]=n; if(n.ip) byIp[n.ip]=n; });
+  topo.nodes.filter(n=>n.kind!=='switch').forEach(h=>{ const l = topo.links.find(l=>l.a===h.id||l.b===h.id); if(l) h.sw = l.a===h.id ? l.b : l.a; });
+  $('topoName').textContent = topo.name+' · '+topo.nodes.filter(n=>n.kind==='switch').length+' switches · server '+topo.server_ip;
+  $('samp').textContent = topo.sampling;
+  drawMap(null);
+  pollSflow(); pollDetectors(); pollCtl();
+  setInterval(pollSflow, 1000); setInterval(pollDetectors, 2000); setInterval(pollCtl, 1000);
+  window.addEventListener('resize', redraw);
+}
+start();
+</script>
+</body>
+</html>

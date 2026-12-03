@@ -1,0 +1,2 @@
+detector started: source=onos N=20 k=12 j=5 dT=4s (thresholds ready after 80s)
+thresholds initialised: delta=0.5800 S=104.53

@@ -42,6 +42,10 @@ ETH_P_ALL = 0x0003
 
 
 # ----------------------------------------------------------------------------- sources
+class PortDown(Exception):
+    """The monitored switch port disappeared or went down."""
+
+
 class CaptureSource:
     """Reads IPv4 packets from one or more interfaces (root namespace)."""
 
@@ -96,6 +100,8 @@ class CaptureSource:
                         frame = s.recv(96)
                     except BlockingIOError:
                         break
+                    except OSError as e:           # port went down (Mininet stopped)
+                        raise PortDown(str(e))
                     p = self.parse(frame)
                     if p is None:
                         continue
@@ -294,9 +300,17 @@ def main():
         open(a.ready_file, 'w').write('%.6f\n' % t0)
 
     w_end = t0 + a.dT
+    parent = os.getppid()
     while running[0]:
+        if a.ready_file and os.getppid() != parent:          # started by a script that died
+            print('parent process gone - stopping', flush=True)
+            break
         table = ConnectionTable()
-        src.fill(table, w_end)
+        try:
+            src.fill(table, w_end)
+        except PortDown as e:
+            print('monitored port is down (%s) - Mininet stopped? stopping' % e, flush=True)
+            break
         info = det.process_window(table, w_end)
         E = info['entropy']
         ww.writerow(['%.3f' % w_end, info['phase'], info['packets'], info['connections'],
