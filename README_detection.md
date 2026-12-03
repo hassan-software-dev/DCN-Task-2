@@ -98,8 +98,9 @@ Tabs at the top of the page:
 - **How detection works** - the five modules running on the latest window: connection table,
   source shares and the entropy calculation, P vs S bars and alerts, and the threshold
   history with M, σ, δ, R, d, S, each next to the Python lines that compute it.
-- **Papers** - timeline of all 27 papers by topic, cards for the two base papers (what they
-  did, their results, where they appear in this project), and every paper with its link.
+- **Papers** - only papers the code implements something from: the two base papers (what
+  they did, their results, where they appear here) and the Internet Topology Zoo (our AT&T
+  network). Add a paper to `PAPERS` in the page when something from it is implemented.
 
 The prompt still works too (`mininet> att1 hping3 -S -p 80 -i u1000 10.0.0.100 &`).
 The capture detector listens only on the server's port (`ny54-eth1` / `sv1-eth1`), so
