@@ -64,8 +64,8 @@ sudo python3 run_detection.py --suite check   &&  python3 analyze_detection.py -
 
 ## Live dashboard
 
-Online: https://hassan-software-dev.github.io/DCN-Task-2/ (replay of a recorded session; add
-`?api=http://localhost:8012` to drive the live demo).
+Online: https://hassan-software-dev.github.io/DCN-Task-2/ - switch between **Live from VM**
+and **Recorded session** in the bar under the title.
 
 ```bash
 sudo python3 sflow_dashboard.py --topo att     # then open http://<VM-IP>:8008/app/ddos-dashboard/html/index.html

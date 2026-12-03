@@ -252,27 +252,41 @@ function replayGet(kind, arg){
   return c;
 }
 function modeBar(html){ const b = $('modeBar'); b.style.display = html ? 'flex' : 'none'; b.innerHTML = html || ''; }
-function connectBar(msg){
-  modeBar(`<span>${msg}</span>
-    <input id="apiIn" value="${SRC.api || 'http://localhost:8012'}" style="font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:4px 8px;min-width:240px">
-    <button id="apiGo">Connect to live demo</button><button id="rpGo">Play recorded session</button>
-    <span style="color:var(--muted)">Live needs <code>sudo python3 sflow_dashboard.py</code> running; from Windows forward port 8012 to the VM.</span>`);
-  $('apiGo').onclick = () => { try{ localStorage.setItem('ddos-api', $('apiIn').value.trim()); }catch(e){} location.search = '?api='+encodeURIComponent($('apiIn').value.trim()); };
-  $('rpGo').onclick = () => { location.search = '?replay=1'; };
+// Live / Recorded switch shown on the hosted (GitHub Pages) copy
+function sourceBar(active, status){
+  const live = active === 'live';
+  modeBar(`<b style="font-weight:600">Data</b>
+    <div class="seg" id="srcSeg"><button data-v="live" class="${live?'on':''}">● Live from VM</button><button data-v="replay" class="${live?'':'on'}">▶ Recorded session</button></div>
+    <span id="srcMsg">${status}</span>
+    <span id="apiBox" style="display:${live?'inline-flex':'none'};gap:6px;align-items:center;margin-left:auto">
+      <span style="color:var(--muted)">demo address</span>
+      <input id="apiIn" value="${SRC.api}" style="font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:4px 8px;width:210px">
+      <button id="apiGo">Connect</button></span>`);
+  const choose = v => { try { localStorage.setItem('ddos-source', v); } catch(e){}
+    if (v === 'live'){ const api = ($('apiIn') && $('apiIn').value.trim()) || SRC.api; try { localStorage.setItem('ddos-api', api); } catch(e){}
+      location.search = '?source=live&api=' + encodeURIComponent(api); }
+    else location.search = '?source=replay'; };
+  $('srcSeg').querySelectorAll('button').forEach(b => b.onclick = () => choose(b.dataset.v));
+  $('apiGo').onclick = () => choose('live');
 }
 async function chooseSource(){
-  if (SRC.mode === 'local') return true;
+  if (SRC.mode === 'local') return true;                       // page served by sFlow-RT in the VM
   const q = new URLSearchParams(location.search);
-  let saved = null; try { saved = localStorage.getItem('ddos-api'); } catch(e){}
-  SRC.api = (q.get('api') || saved || 'http://localhost:8012').replace(/\/$/, '');
-  if (!q.has('replay')){
+  let saved = {}; try { saved = {src: localStorage.getItem('ddos-source'), api: localStorage.getItem('ddos-api')}; } catch(e){}
+  SRC.api = (q.get('api') || saved.api || 'http://localhost:8012').replace(/\/$/, '');
+  // explicit choice (switch or link) wins; otherwise try live first, then the recording
+  const want = q.get('source') || (q.has('replay') ? 'replay' : (q.has('api') ? 'live' : saved.src || 'auto'));
+  if (want !== 'replay'){
     try { await getJSON(SRC.api+'/proxy/topo'); SRC.mode = 'remote';
-      modeBar(`<span class="tag ok">LIVE</span><span>connected to ${SRC.api}</span><button id="rpGo">Play recorded session</button>`);
-      $('rpGo').onclick = () => { location.search = '?replay=1'; }; return true; } catch(e){}
+      sourceBar('live', `<span class="tag ok">LIVE</span> connected to ${SRC.api}`); return true; }
+    catch(e){ if (want === 'live'){
+      sourceBar('live', `<span class="tag att">NOT CONNECTED</span> no demo at ${SRC.api}. Start <code>sudo python3 sflow_dashboard.py</code> in the VM (from Windows: forward port 8012), then Connect - or switch to Recorded.`);
+      return false; } }
   }
-  try { SRC.rp = await getJSON('session.json'); } catch(e){ connectBar('No live demo found at '+SRC.api+' and no recorded session.'); return false; }
+  try { SRC.rp = await getJSON('session.json'); }
+  catch(e){ sourceBar('replay', '<span class="tag att">NO RECORDING</span> docs/session.json is missing - run record_demo.py.'); return false; }
   SRC.mode = 'replay';
-  connectBar(`<span class="tag blk">RECORDED</span> ${SRC.rp.label} (${SRC.rp.frames.length} s, looping). Buttons are disabled.`);
+  sourceBar('replay', `<span class="tag blk">RECORDED</span> ${SRC.rp.label} · ${SRC.rp.frames.length} s, looping · buttons disabled`);
   return true;
 }
 

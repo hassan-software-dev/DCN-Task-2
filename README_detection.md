@@ -98,14 +98,14 @@ NAT, forward ports **8008, 8010, 8011 and 8012**, or open the page inside the VM
 
 Site: **https://hassan-software-dev.github.io/DCN-Task-2/** (the `docs/` folder of this repo).
 
-- **Live mode:** with `sudo python3 sflow_dashboard.py` running, open
-  `https://hassan-software-dev.github.io/DCN-Task-2/?api=http://localhost:8012` in the VM's
-  browser, or on Windows after forwarding port 8012 to the VM. Everything (sFlow-RT,
-  detectors, buttons) goes through `demo_control.py` on port 8012. Browsers allow an https
-  page to call `http://localhost`; if Chrome or Edge asks to allow access to the local
-  network, click Allow.
-- **Replay mode:** anyone else (e.g. the instructor) sees a recorded session, looping, with
-  the buttons disabled. `docs/session.json` is a **simulated sample** until you replace it:
+- The bar under the title has a **Data: Live from VM / Recorded session** switch. The page
+  remembers the last choice; a first visit tries Live and falls back to Recorded.
+- **Live from VM:** with `sudo python3 sflow_dashboard.py` running, all data and the buttons go
+  through `demo_control.py` on port 8012 (the "demo address" box, default
+  `http://localhost:8012`). Works in the VM's browser, or on Windows after forwarding port
+  8012 to the VM. If Chrome or Edge asks to allow access to the local network, click Allow.
+- **Recorded session:** a looping recording with the buttons disabled, for anyone without
+  the VM (e.g. the instructor). `docs/session.json` is a **simulated sample** until you replace it:
   ```bash
   # terminal 1:  sudo python3 sflow_dashboard.py --topo att
   # terminal 2 (while you run the attack + auto block on the page, ~4 min):
