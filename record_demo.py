@@ -60,6 +60,12 @@ def main():
                     f['det'][src] = d
                 except Exception:
                     pass
+            if len(frames) % 5 == 0:                    # ONOS's view, every 5 s
+                try:
+                    f['onos'] = {w: get(a.api, '/proxy/onos/' + w)
+                                 for w in ('devices', 'links', 'hosts', 'intents')}
+                except Exception:
+                    pass
             try:
                 f['ctl'] = get(a.api, '/state')
             except Exception:

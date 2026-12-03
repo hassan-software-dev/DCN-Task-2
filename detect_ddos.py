@@ -27,6 +27,7 @@ import os
 import select
 import signal
 import socket
+import statistics
 import struct
 import sys
 import threading
@@ -191,16 +192,31 @@ class Status:
         self.windows = deque(maxlen=200)
         self.alerts = deque(maxlen=100)
         self.top = []
+        self.last = None
 
     def add(self, info, table, det):
         w = {'t': info['t_end'], 'phase': info['phase'], 'E': info['entropy'],
              'delta': info['delta'], 'S': info['S'], 'suspicious': info['suspicious'],
              'packets': info['packets'], 'connections': info['connections'],
              'n_learn': len(det.EV) if not det.ready else det.N}
-        top = sorted(table.conns.values(), key=lambda c: -c.packets)[:8]
+        top = sorted(table.conns.values(), key=lambda c: -c.packets)
+        ev, pv = list(det.EV), list(det.PV)
+        # everything the "How detection works" tab shows for the latest window
+        last = {'t': info['t_end'], 'phase': info['phase'], 'E': info['entropy'],
+                'delta': info['delta'], 'S': info['S'], 'suspicious': info['suspicious'],
+                'packets': info['packets'], 'k': det.k, 'j': det.j, 'N': det.N,
+                'src_count': dict(table.src_count),
+                'conns': [[c.src, c.dst, c.F, c.B] for c in top[:20]],
+                'EV': ev, 'PV': pv,
+                'M': statistics.fmean(ev) if ev else None,
+                'sigma': statistics.pstdev(ev) if len(ev) > 1 else None,
+                'R': statistics.fmean(pv) if pv else None,
+                'd': statistics.pstdev(pv) if len(pv) > 1 else None,
+                'alerts': [[a['src'], a['dst'], a['packets']] for a in info['alerts']]}
         with self.lock:
             self.windows.append(w)
-            self.top = [[c.src, c.dst, c.packets] for c in top]
+            self.top = [[c.src, c.dst, c.packets] for c in top[:8]]
+            self.last = last
             for al in info['alerts']:
                 self.alerts.append({k: al[k] for k in ('src', 'dst', 'packets',
                                                        'detect_ts', 'entropy', 'delta', 'S')})
@@ -209,7 +225,7 @@ class Status:
         with self.lock:
             return json.dumps({'meta': self.meta, 'now': time.time(),
                                'windows': list(self.windows), 'alerts': list(self.alerts),
-                               'top': self.top}).encode()
+                               'top': self.top, 'last': self.last}).encode()
 
 
 def serve_status(status, port):

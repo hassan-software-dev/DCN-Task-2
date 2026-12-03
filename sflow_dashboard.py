@@ -124,6 +124,15 @@ def define_flows(srv_ip):
 
 
 # ----------------------------------------------------------------------------- map
+def ofport(intf):
+    """OpenFlow port number of a switch interface (what ONOS reports in /links)."""
+    try:
+        return int(intf.node.ports[intf])
+    except (AttributeError, KeyError, TypeError, ValueError):
+        tail = intf.name.rsplit('eth', 1)[-1]
+        return int(tail) if tail.isdigit() else None
+
+
 def ifindex(name):
     try:
         return int(open('/sys/class/net/%s/ifindex' % name).read())
@@ -158,6 +167,7 @@ def write_topology(net, topo_name, topo, path):
     nodes, links = [], []
     for s in topo.SWITCHES:
         nodes.append({'id': s, 'kind': 'switch', 'x': pos[s][0], 'y': pos[s][1],
+                      'dpid': 'of:%016x' % topo.SWITCHES[s],
                       'label': (topo.POPS[s.upper()][0] if topo_name == 'att' else s),
                       'server_switch': s == getattr(topo, 'SERVER_SWITCH', 'sv1')})
     for s, hs in hosts_at.items():
@@ -171,10 +181,10 @@ def write_topology(net, topo_name, topo, path):
             if topo_name == 'campus' and s in ('e1', 'sv1'):
                 ang = -math.pi / 2 + (i - (len(hs) - 1) / 2) * 0.95
                 r = 0.14
-            ip, _mac, _s, bw, role = topo.HOSTS[h]
+            ip, mac, _s, bw, role = topo.HOSTS[h]
             kind = ('server' if h in ('srv', 'hpot') else
                     'attacker' if h.startswith('att') else 'user')
-            nodes.append({'id': h, 'kind': kind, 'ip': ip, 'role': role, 'bw': bw,
+            nodes.append({'id': h, 'kind': kind, 'ip': ip, 'mac': mac, 'role': role, 'bw': bw,
                           'x': min(0.97, max(0.03, sx + r * math.cos(ang))),
                           'y': min(0.97, max(0.03, sy + r * math.sin(ang)))})
     for link in net.links:
@@ -185,6 +195,8 @@ def write_topology(net, topo_name, topo, path):
         entry = {'a': n1, 'b': n2,
                  'a_if': ifindex(i1.name) if n1 in topo.SWITCHES else None,
                  'b_if': ifindex(i2.name) if n2 in topo.SWITCHES else None,
+                 'a_port': ofport(i1) if n1 in topo.SWITCHES else None,
+                 'b_port': ofport(i2) if n2 in topo.SWITCHES else None,
                  'bw': link.intf1.params.get('bw')}
         links.append(entry)
     doc = {'name': getattr(topo, 'NAME', 'Cisco three-tier campus'), 'topo': topo_name,

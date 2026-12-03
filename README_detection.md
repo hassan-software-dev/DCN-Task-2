@@ -87,6 +87,20 @@ Then, on the page (dark theme; the ◐ button switches to light for a bright pro
    blocked), ONOS intent change time, users' success rate and page load time, hosts
    blocked and false positives (legitimate users blocked).
 
+Tabs at the top of the page:
+- **Live dashboard** - everything above. The map's **Graph from: Topology file / ONOS (live)**
+  switch draws the network from ONOS's own REST view (`/devices`, `/links`, `/hosts`):
+  unavailable switches get a red dashed ring, links in the topology file that ONOS has not
+  discovered are red dotted. Drag nodes to rearrange them, drag the background to pan,
+  scroll to zoom; **Fit** and **Reset layout** undo it (the layout is remembered).
+- **Intents (ONOS)** - every intent with its state; blocked (WITHDRAWN) and redirect
+  (PointToPoint) intents first, with what each one means.
+- **How detection works** - the five modules running on the latest window: connection table,
+  source shares and the entropy calculation, P vs S bars and alerts, and the threshold
+  history with M, σ, δ, R, d, S, each next to the Python lines that compute it.
+- **Papers** - timeline of all 27 papers by topic, cards for the two base papers (what they
+  did, their results, where they appear in this project), and every paper with its link.
+
 The prompt still works too (`mininet> att1 hping3 -S -p 80 -i u1000 10.0.0.100 &`).
 The capture detector listens only on the server's port (`ny54-eth1` / `sv1-eth1`), so
 traffic redirected to the honeypot no longer counts as reaching the server.

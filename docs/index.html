@@ -70,6 +70,27 @@
   .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin:2px 0 6px; }
   .stats div span { display:block; color:var(--muted); font-size:11.5px; }
   .stats b { font-size:19px; font-weight:650; font-variant-numeric:tabular-nums; }
+  .tabs { display:flex; gap:2px; padding:0 18px; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:49px; z-index:4; }
+  .tabs button { border:0; border-radius:0; background:none; padding:10px 14px; color:var(--muted); border-bottom:2px solid transparent; font-weight:600; }
+  .tabs button.on { color:var(--ink); border-bottom-color:var(--user); }
+  .tabpane { display:none; } .tabpane.on { display:grid; }
+  .pipe { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; }
+  .mod { border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:var(--card2); position:relative; }
+  .mod b { display:block; font-size:13px; } .mod span { color:var(--muted); font-size:12px; }
+  .mod.act { border-color:var(--ok); box-shadow:0 0 0 1px var(--ok) inset; }
+  .mod.hot { border-color:var(--att); box-shadow:0 0 0 1px var(--att) inset; }
+  .mod.skip { opacity:.45; }
+  .mod .v { font-size:18px; font-weight:650; margin-top:4px; font-variant-numeric:tabular-nums; }
+  pre.code { margin:6px 0 0; padding:8px 10px; background:var(--bg); border:1px solid var(--line); border-radius:8px; font:11.5px/1.5 ui-monospace,Consolas,monospace; overflow:auto; color:var(--ink); }
+  pre.code em { font-style:normal; color:var(--muted); }
+  .bar { height:16px; border-radius:4px; background:var(--user); }
+  .barrow { display:grid; grid-template-columns:120px 1fr 70px; gap:8px; align-items:center; font-size:12.5px; margin:3px 0; }
+  .calc { font:13px/1.7 ui-monospace,Consolas,monospace; background:var(--card2); border:1px solid var(--line); border-radius:8px; padding:8px 10px; margin-top:8px; }
+  .pcard { border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:var(--card2); }
+  .pcard h3 { font-size:13.5px; margin:0 0 3px; } .pcard .meta { color:var(--muted); font-size:12px; }
+  .pcard p { margin:6px 0 0; font-size:12.5px; } .pcard a { color:var(--user); }
+  .pgrid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+  @media (max-width: 1250px) { .pipe { grid-template-columns:repeat(2,1fr); } .pgrid { grid-template-columns:1fr; } }
   @keyframes flow { to { stroke-dashoffset: -28; } }
   .flow { stroke-dasharray: 10 4; animation: flow linear infinite; }
   @media (max-width: 1250px) { .c4,.c5,.c6,.c7,.c8 { grid-column: span 12; } .kpis { grid-template-columns:repeat(4,1fr); } }
@@ -88,7 +109,13 @@
   </div>
 </header>
 <div id="modeBar" style="display:none;padding:8px 18px;background:var(--card2);border-bottom:1px solid var(--line);font-size:13px;align-items:center;gap:10px;flex-wrap:wrap"></div>
-<main>
+<nav class="tabs" id="tabs">
+  <button data-t="dash" class="on">Live dashboard</button>
+  <button data-t="intents">Intents (ONOS)</button>
+  <button data-t="flow">How detection works</button>
+  <button data-t="papers">Papers</button>
+</nav>
+<main class="tabpane on" id="tab-dash">
   <!-- controls -->
   <section class="card c6" id="attackCard">
     <h2>Attack</h2>
@@ -115,8 +142,16 @@
 
   <!-- map + entropy -->
   <section class="card c7">
-    <h2>Network and live link load (sFlow on every switch)</h2>
-    <p class="hint">Link colour and width = traffic; moving dashes = heavy traffic. Blocked hosts are crossed out; redirected ones point to the honeypot.</p>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <h2 style="margin:0">Network and live link load (sFlow on every switch)</h2>
+      <div style="margin-left:auto;display:flex;gap:6px;align-items:center">
+        <span style="color:var(--muted);font-size:12px">Graph from</span>
+        <div class="seg" id="mapSrc"><button data-v="file" class="on">Topology file</button><button data-v="onos">ONOS (live)</button></div>
+        <button id="mapFit" title="Fit the whole network in view">Fit</button><button id="mapReset" title="Undo dragged positions">Reset layout</button>
+      </div>
+    </div>
+    <p class="hint" style="margin-top:4px">Drag a node to move it · drag the background to pan · scroll to zoom. Link colour and width = traffic; moving dashes = heavy traffic.</p>
+    <p class="hint" id="mapInfo" style="margin-top:-4px"></p>
     <svg id="map" viewBox="0 0 1000 620" role="img" aria-label="Network map with live link load"></svg>
     <div class="legend">
       <span><i style="background:var(--srv)"></i>Server / honeypot</span>
@@ -179,6 +214,85 @@
     <tbody id="talkers"><tr><td colspan="4" class="empty">Waiting for sFlow data…</td></tr></tbody></table>
   </section>
 </main>
+
+<main class="tabpane" id="tab-intents">
+  <section class="card c12">
+    <h2>Intents in ONOS (intent-based networking)</h2>
+    <p class="hint">Each <b>HostToHostIntent</b> says "these two hosts may talk"; ONOS compiles it into flow rules on every switch along the path. Prevention changes intents: <b>block</b> withdraws the attacker↔server intent, <b>redirect</b> adds a <b>PointToPointIntent</b> that rewrites the attacker's packets to the honeypot (Hyder &amp; Fatima 2021). Read live from the ONOS REST API (<code>/onos/v1/intents</code>).</p>
+    <div class="kpis" style="grid-column:auto;margin:8px 0" id="intKpis"></div>
+    <div class="row"><label>Filter</label><input id="intFilter" placeholder="host name, IP, state, type…" style="font:inherit;background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:5px 8px;min-width:260px"><span id="intAt" style="color:var(--muted);font-size:12px"></span></div>
+    <table style="margin-top:6px"><thead><tr><th>State</th><th>Type</th><th>Between</th><th>App</th><th>Key</th><th>Meaning</th></tr></thead><tbody id="intTbl"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody></table>
+  </section>
+</main>
+
+<main class="tabpane" id="tab-flow">
+  <section class="card c12">
+    <h2>How the detector works on the current window (Tsobdjou et al. 2022, live)</h2>
+    <p class="hint" id="flowHead">Waiting for the capture detector…</p>
+    <div class="pipe" id="pipe"></div>
+  </section>
+  <section class="card c6">
+    <h2>Module 1 - packets become connections</h2>
+    <p class="hint">Every packet in the window is counted under its connection (an IP pair); the first packet fixes the direction, so replies count as backward (B).</p>
+    <table><thead><tr><th>Connection</th><th class="num">Forward F</th><th class="num">Backward B</th><th class="num">P = F + B</th></tr></thead><tbody id="m1"></tbody></table>
+    <pre class="code"><em>tsobdjou_detector.py</em>
+52  def add(self, src, dst, ts, n=1):
+57      c = self.conns.get((src, dst))
+59          c.F += n                       <em># same direction as first packet</em>
+63              c.B += n                   <em># reply direction</em>
+65              c = Connection(src, dst, ts)
+68      self.src_count[src] = self.src_count.get(src, 0) + n</pre>
+  </section>
+  <section class="card c6">
+    <h2>Module 2 - entropy of the source IPs</h2>
+    <p class="hint">Share of packets per source, then normalised Shannon entropy E. Few sources sending most packets ⇒ low E.</p>
+    <div id="m2bars"></div><div class="calc" id="m2calc"></div>
+    <pre class="code"><em>tsobdjou_detector.py</em>
+86  for c in src_count.values():
+87      p = c / total
+88      h -= p * math.log2(p)
+89  return h / math.log2(n)          <em># E in [0, 1]</em>
+141 if E &lt; self.delta:                <em># suspicious window</em></pre>
+  </section>
+  <section class="card c6">
+    <h2>Modules 3 &amp; 4 - attack connections and alerts</h2>
+    <p class="hint">Only in a suspicious window: every connection with more than S packets is an attack connection, and an alert is raised for it.</p>
+    <div id="m3bars"></div><div class="calc" id="m4"></div>
+    <pre class="code"><em>tsobdjou_detector.py</em>
+144 for c in table.conns.values():
+145     if c.packets &gt; self.S:          <em># P_i = F + B &gt; S</em>
+147         alert = {'src': c.src, 'dst': c.dst, 'detect_ts': t_end, ...}
+152         self.on_alert(alert)         <em># -> alerts.csv, dashboard, prevention</em></pre>
+  </section>
+  <section class="card c6">
+    <h2>Module 5 - dynamic thresholds (Chebyshev)</h2>
+    <p class="hint">The last N normal windows set δ = M − k·σ (entropy) and S = R + j·d (packets per connection). A window that is not suspicious replaces the oldest one.</p>
+    <svg id="m5svg" viewBox="0 0 600 150" style="width:100%;height:auto"></svg>
+    <div class="calc" id="m5calc"></div>
+    <pre class="code"><em>tsobdjou_detector.py</em>
+113 M, sigma = statistics.fmean(self.EV), statistics.pstdev(self.EV)
+114 R, d = statistics.fmean(self.PV), statistics.pstdev(self.PV)
+115 self.delta = M - self.k * sigma
+116 self.S = R + self.j * d
+155 self.EV.append(E)                    <em># deque(maxlen=N): oldest drops out</em></pre>
+  </section>
+</main>
+
+<main class="tabpane" id="tab-papers">
+  <section class="card c12">
+    <h2>The papers behind this project</h2>
+    <p class="hint">Each dot is a paper, placed by year and topic; click a dot or card to open it. The two base papers are drawn larger.</p>
+    <svg id="ptime" viewBox="0 0 1200 370" style="width:100%;height:auto"></svg>
+  </section>
+  <section class="card c6" id="pBase1"></section>
+  <section class="card c6" id="pBase2"></section>
+  <section class="card c12">
+    <h2>All papers</h2>
+    <p class="hint">"Not read in full" means only the record and abstract were checked; open the paper before quoting its numbers.</p>
+    <div class="row"><label>Topic</label><div class="seg" id="pCat"></div></div>
+    <div class="pgrid" id="pGrid" style="margin-top:8px"></div>
+  </section>
+</main>
 <script>
 'use strict';
 const SPAN = 300;
@@ -218,6 +332,12 @@ async function getCtl(){
   if (SRC.mode === 'replay') return replayGet('ctl');
   return getJSON(ctlBase()+'/state');
 }
+async function getOnos(){
+  if (SRC.mode === 'replay') return replayGet('onos');
+  const base = SRC.mode === 'local' ? 'http://'+host+':'+topo.control_port : SRC.api, out = {};
+  for (const w of ['devices','links','hosts']){ const js = await getJSON(base+'/proxy/onos/'+w); out[w] = js[w] || []; }
+  return out;
+}
 async function getTopo(){
   if (SRC.mode === 'replay') return SRC.rp.topo;
   return getJSON(SRC.mode === 'local' ? 'topo.json?'+Date.now() : SRC.api+'/proxy/topo');
@@ -237,11 +357,16 @@ function replayGet(kind, arg){
     if (!v) return [];
     return Array.isArray(v) ? v : Object.entries(v).map(([key,value])=>({key, value}));
   }
+  if (kind === 'onos'){
+    for (let i = SRC.rp.i; i >= 0; i--){ const o = SRC.rp.frames[i].onos;
+      if (o) return {devices:(o.devices||{}).devices||[], links:(o.links||{}).links||[], hosts:(o.hosts||{}).hosts||[]}; }
+    throw new Error('not in this recording');
+  }
   if (kind === 'det'){
     const d = f.det && f.det[arg]; if (!d) throw new Error('none');
     const c = JSON.parse(JSON.stringify(d));
     c.windows.forEach(w=>{ w.t = sh(w.t); }); c.alerts.forEach(a=>{ a.detect_ts = sh(a.detect_ts); });
-    c.meta.t0 = sh(c.meta.t0); c.now = sh(c.now); return c;
+    c.meta.t0 = sh(c.meta.t0); c.now = sh(c.now); if (c.last) c.last.t = sh(c.last.t); return c;
   }
   const c = JSON.parse(JSON.stringify(f.ctl)); if (!c) throw new Error('none');
   c.now = sh(c.now); if (c.attack) c.attack.start = sh(c.attack.start);
@@ -295,53 +420,156 @@ $('theme').onclick = () => { const r=document.documentElement; r.dataset.theme =
 try { const t = localStorage.getItem('ddos-theme'); if (t) document.documentElement.dataset.theme = t; } catch(e){}
 
 // ------------------------------------------------------------------ map
+// The graph comes from the topology file (topo.json) or, in "ONOS" mode, from what the
+// controller reports (/devices, /links, /hosts through demo_control.py's /proxy/onos).
+// Node positions can be dragged; the layout is remembered per topology.
+const MAPW = 1000, MAPH = 620;
+const VIEW = {src: 'file', onos: null, onosAt: 0, onosErr: '', layout: {}, vb: null, drag: null};
+function layoutKey(){ return 'ddos-layout-'+topo.topo; }
+function loadLayout(){ try { VIEW.layout = JSON.parse(localStorage.getItem(layoutKey())||'{}'); } catch(e){ VIEW.layout = {}; } }
+function saveLayout(){ try { localStorage.setItem(layoutKey(), JSON.stringify(VIEW.layout)); } catch(e){} }
+function posOf(n){ const o = VIEW.layout[n.id]; return o ? [o.x*MAPW, o.y*MAPH] : [n.x*MAPW, n.y*MAPH]; }
+
+function portMap(){            // "switch:ofport" -> {ifindex, bw}
+  if (topo._pm) return topo._pm; const m = {};
+  for (const l of topo.links){
+    if (l.a_port!=null) m[l.a+':'+l.a_port] = {i:l.a_if, bw:l.bw};
+    if (l.b_port!=null) m[l.b+':'+l.b_port] = {i:l.b_if, bw:l.bw};
+  }
+  return topo._pm = m;
+}
+function graph(){
+  if (VIEW.src !== 'onos' || !VIEW.onos) return {nodes: topo.nodes, links: topo.links, onos: false};
+  const O = VIEW.onos, pm = portMap(), byDpid = {};
+  topo.nodes.filter(n=>n.kind==='switch' && n.dpid).forEach(n=>{ byDpid[n.dpid] = n; });
+  const nodes = [], links = [], seen = new Set(); let extra = 0;
+  const swName = dev => (byDpid[dev] ? byDpid[dev].id : dev);
+  for (const d of (O.devices||[])){
+    const base = byDpid[d.id];
+    const n = base ? Object.assign({}, base) : {id:d.id, kind:'switch', label:d.id, x:0.05+0.06*(extra%15), y:0.95-0.05*Math.floor(extra++/15)};
+    n.available = d.available !== false; n.devId = d.id; nodes.push(n);
+  }
+  for (const l of (O.links||[])){
+    const a = swName(l.src.device), b = swName(l.dst.device), k = [a+':'+l.src.port, b+':'+l.dst.port].sort().join('|');
+    if (seen.has(k)) continue; seen.add(k);
+    const pa = pm[a+':'+l.src.port] || {}, pb = pm[b+':'+l.dst.port] || {};
+    links.push({a, b, a_if:pa.i, b_if:pb.i, bw:pa.bw||pb.bw, state:l.state||'ACTIVE', onos:true});
+  }
+  for (const h of (O.hosts||[])){
+    const ip = (h.ipAddresses||[]).find(x=>x.includes('.')), base = ip && byIp[ip], loc = (h.locations||[])[0] || {};
+    const n = base ? Object.assign({}, base) : {id:h.mac, kind:'user', ip:ip||'', role:'host seen by ONOS', x:0.5, y:0.97};
+    nodes.push(n);
+    const sw = swName(loc.elementId), pp = pm[sw+':'+loc.port] || {};
+    links.push({a:n.id, b:sw, a_if:null, b_if:pp.i, bw:pp.bw, state:'ACTIVE', onos:true});
+  }
+  // links in the topology file that ONOS has not discovered
+  const have = new Set(links.map(l=>[l.a,l.b].sort().join('|')));
+  for (const l of topo.links){ const fa = topo.nodes.find(n=>n.id===l.a), fb = topo.nodes.find(n=>n.id===l.b);
+    if (fa && fb && fa.kind==='switch' && fb.kind==='switch' && !have.has([l.a,l.b].sort().join('|'))) links.push(Object.assign({}, l, {missing:true})); }
+  return {nodes, links, onos: true};
+}
 function drawMap(load){
   lastLoad = load;
-  const svg = $('map'); const W = 1000, H = 620, P = n => [n.x*W, n.y*H];
+  const svg = $('map'), G = graph(), byId = {}; G.nodes.forEach(n=>{ byId[n.id] = n; });
   const idle = css('--idle'), blocked = (ctl && ctl.blocked) || {};
   let s = '';
-  for (const l of topo.links){
-    const a = nodeById[l.a], b = nodeById[l.b]; if(!a||!b) continue;
-    const [x1,y1] = P(a), [x2,y2] = P(b);
+  for (const l of G.links){
+    const a = byId[l.a], b = byId[l.b]; if(!a||!b) continue;
+    const [x1,y1] = posOf(a), [x2,y2] = posOf(b);
+    if (l.missing){ s += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${css('--att')}" stroke-width="1.2" stroke-dasharray="2 5" opacity=".7"><title>${l.a} – ${l.b}: in the topology file but NOT discovered by ONOS</title></line>`; continue; }
     const bps = load ? linkBps(l, load) : 0;
     const util = l.bw ? bps/(l.bw*1e6) : 0;
     const lvl = bps<=0 ? 0 : Math.min(1, Math.max(0, (Math.log10(bps)-4)/3.5));
     const col = lvl<=0 ? idle : lvl<0.5 ? mix(idle.length===7?idle:'#3a4757','#f0a43a',lvl*2) : mix('#f0a43a','#ff4d4d',(lvl-0.5)*2);
     const w = 1.4 + 6*lvl + (util>0.8?2:0);
     const hostEnd = [a,b].find(n=>n.kind!=='switch'); const cut = hostEnd && blocked[hostEnd.id] && blocked[hostEnd.id].action==='block';
-    const anim = lvl>0.35 ? ` class="flow" style="animation-duration:${(1.6-1.2*lvl).toFixed(2)}s"` : '';
-    const tip = l.a+' – '+l.b+': '+fmtRate(bps)+(l.bw?' ('+Math.round(util*100)+'% of '+l.bw+' Mbit/s)':'');
-    s += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${cut?idle:col}" stroke-width="${w.toFixed(1)}" stroke-linecap="round"${anim}${cut?' stroke-dasharray="3 5"':''}><title>${tip}</title></line>`;
+    const down = l.state && l.state !== 'ACTIVE';
+    const anim = lvl>0.35 && !down ? ` class="flow" style="animation-duration:${(1.6-1.2*lvl).toFixed(2)}s"` : '';
+    const tip = l.a+' – '+l.b+': '+fmtRate(bps)+(l.bw?' ('+Math.round(util*100)+'% of '+l.bw+' Mbit/s)':'')+(l.onos?' · ONOS link '+l.state:'');
+    s += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${down?css('--att'):cut?idle:col}" stroke-width="${w.toFixed(1)}" stroke-linecap="round"${anim}${cut||down?' stroke-dasharray="3 5"':''}><title>${tip}</title></line>`;
   }
-  // redirect arrows
-  const hp = topo.nodes.find(n=>n.id==='hpot');
-  for (const [h,b] of Object.entries(blocked)) if (b.action==='redirect' && hp && nodeById[h]){
-    const [x1,y1] = P(nodeById[h]), [x2,y2] = P(hp), mx=(x1+x2)/2, my=Math.min(y1,y2)-80;
+  const hp = byId['hpot'];
+  for (const [h,b] of Object.entries(blocked)) if (b.action==='redirect' && hp && byId[h]){
+    const [x1,y1] = posOf(byId[h]), [x2,y2] = posOf(hp), mx=(x1+x2)/2, my=Math.min(y1,y2)-80;
     s += `<path d="M${x1},${y1} Q${mx},${my} ${x2},${y2}" fill="none" stroke="${css('--srv')}" stroke-width="2.5" class="flow" style="animation-duration:.9s"><title>${h} redirected to the honeypot</title></path>`;
   }
-  const flagged = flaggedIps();
-  for (const n of topo.nodes){
-    const [x,y] = P(n);
+  const flagged = flaggedIps(), hostSw = new Set(G.links.filter(l=>byId[l.a] && byId[l.a].kind!=='switch').map(l=>l.b));
+  for (const n of G.nodes){
+    const [x,y] = posOf(n), grab = ' style="cursor:grab"';
     if (n.kind==='switch'){
-      const r = n.server_switch ? 8 : 5.5;
-      s += `<circle cx="${x}" cy="${y}" r="${r}" fill="${n.server_switch?css('--ink'):css('--sw')}" stroke="${css('--card')}" stroke-width="1.5"><title>${n.label}${n.server_switch?' (detector here)':''}</title></circle>`;
+      const r = n.server_switch ? 8 : 5.5, off = n.available === false;
+      if (off) s += `<circle cx="${x}" cy="${y}" r="11" fill="none" stroke="${css('--att')}" stroke-width="2" stroke-dasharray="3 3"/>`;
+      s += `<circle cx="${x}" cy="${y}" r="${r}" fill="${off?css('--card2'):n.server_switch?css('--ink'):css('--sw')}" stroke="${css('--card')}" stroke-width="1.5"${grab}><title>${n.label}${n.devId?' · '+n.devId+(off?' (UNAVAILABLE in ONOS)':' (available)'):''}${n.server_switch?' · detector here':''}</title></circle>`;
       if (n.server_switch) s += `<text x="${x-10}" y="${y+21}" font-size="13" text-anchor="end" fill="${css('--ink')}" font-weight="600">${n.label} (detector)</text>`;
-      else if (topo.topo!=='att') s += `<text x="${x+9}" y="${y-8}" font-size="12.5" fill="${css('--muted')}">${n.label}</text>`;
-      else if (!topo.nodes.some(h=>h.kind!=='switch' && h.sw===n.id)) s += `<text x="${x+7}" y="${y-6}" font-size="11" fill="${css('--muted')}" opacity=".75">${n.label}</text>`;
+      else if (topo.topo!=='att' || !byDpidLabel(n)) s += `<text x="${x+9}" y="${y-8}" font-size="12.5" fill="${css('--muted')}">${n.label}</text>`;
+      else if (!hostSw.has(n.id)) s += `<text x="${x+7}" y="${y-6}" font-size="11" fill="${css('--muted')}" opacity=".75">${n.label}</text>`;
     } else {
       const b = blocked[n.id], hot = flagged.has(n.ip) && !b, c = COLOR(n.kind);
       if (hot) s += `<circle cx="${x}" cy="${y}" r="17" fill="none" stroke="${css('--att')}" stroke-width="3"><animate attributeName="r" values="12;20;12" dur="1.1s" repeatCount="indefinite"/></circle>`;
-      s += `<circle cx="${x}" cy="${y}" r="10" fill="${b?css('--card2'):c}" stroke="${b?c:css('--card')}" stroke-width="2.5"><title>${n.id} ${n.ip} – ${n.role}</title></circle>`;
+      s += `<circle cx="${x}" cy="${y}" r="10" fill="${b?css('--card2'):c}" stroke="${b?c:css('--card')}" stroke-width="2.5"${grab}><title>${n.id} ${n.ip} – ${n.role}</title></circle>`;
       if (b && b.action==='block') s += `<path d="M${x-7},${y-7} L${x+7},${y+7} M${x+7},${y-7} L${x-7},${y+7}" stroke="${css('--warn')}" stroke-width="3" stroke-linecap="round"/>`;
-      const city = topo.topo==='att' && n.role.includes(',') ? ' '+n.role.split(',').pop().trim() : '';
+      const city = topo.topo==='att' && (n.role||'').includes(',') ? ' '+n.role.split(',').pop().trim() : '';
       const tag = b ? (b.action==='block'?' · BLOCKED':' · → honeypot') : hot ? ' · ALERT' : '';
       s += `<text x="${x}" y="${y+26}" font-size="13" font-weight="650" text-anchor="middle" fill="${b?css('--warn'):c}">${n.id}${city}${tag}</text>`;
     }
   }
   svg.innerHTML = s;
-  if (!svg._fit){ const xs = topo.nodes.map(n=>n.x*W), ys = topo.nodes.map(n=>n.y*H);
-    const x0=Math.min(...xs)-95, x1=Math.max(...xs)+155, y0=Math.min(...ys)-60, y1=Math.max(...ys)+45;
-    svg.setAttribute('viewBox', [x0,y0,x1-x0,y1-y0].map(v=>v.toFixed(0)).join(' ')); svg._fit = true; }
+  if (!VIEW.vb) fitView(G);
+  svg.setAttribute('viewBox', [VIEW.vb.x, VIEW.vb.y, VIEW.vb.w, VIEW.vb.h].map(v=>v.toFixed(1)).join(' '));
+  mapInfo(G);
+}
+function byDpidLabel(n){ return !!n.dpid; }
+function fitView(G){
+  const ps = (G||graph()).nodes.map(posOf), xs = ps.map(p=>p[0]), ys = ps.map(p=>p[1]);
+  const x0=Math.min(...xs)-95, x1=Math.max(...xs)+155, y0=Math.min(...ys)-60, y1=Math.max(...ys)+45;
+  VIEW.vb = {x:x0, y:y0, w:x1-x0, h:y1-y0};
+}
+function mapInfo(G){
+  const e = $('mapInfo'); if (!e) return;
+  if (VIEW.src !== 'onos'){ e.innerHTML = `Graph from the topology file: ${topo.nodes.filter(n=>n.kind==='switch').length} switches, ${topo.links.filter(l=>l.a_port!=null&&l.b_port!=null).length} links.`; return; }
+  if (!VIEW.onos){ e.innerHTML = `<span style="color:var(--att)">ONOS view not available${VIEW.onosErr?' ('+VIEW.onosErr+')':''}</span> - needs the live demo (<code>sflow_dashboard.py</code>); showing the topology file.`; return; }
+  const O = VIEW.onos, up = (O.devices||[]).filter(d=>d.available!==false).length, nl = G.links.filter(l=>l.onos && byIdKind(G,l.a)==='switch').length;
+  const miss = G.links.filter(l=>l.missing).length, inact = G.links.filter(l=>l.onos && l.state!=='ACTIVE').length;
+  e.innerHTML = `Graph from ONOS (REST): <b>${(O.devices||[]).length}</b> devices (${up} available), <b>${nl}</b> links${inact?' ('+inact+' not active)':''}, <b>${(O.hosts||[]).length}</b> hosts`+
+    (miss ? ` · <span style="color:var(--att)">${miss} link(s) in the file not discovered by ONOS (red dotted)</span>` : ' · matches the topology file')+
+    ` · updated ${VIEW.onosAt ? hhmmss(VIEW.onosAt) : '–'}`;
+}
+function byIdKind(G, id){ const n = G.nodes.find(x=>x.id===id); return n && n.kind; }
+async function pollOnos(){
+  if (VIEW.src !== 'onos') return;
+  try { VIEW.onos = await getOnos(); VIEW.onosAt = Date.now()/1000; VIEW.onosErr = ''; }
+  catch(e){ VIEW.onos = null; VIEW.onosErr = String(e.message||e); }
+  drawMap(lastLoad);
+}
+// --- drag nodes, pan, zoom
+function svgPoint(evt){ const svg = $('map'), pt = svg.createSVGPoint(); pt.x = evt.clientX; pt.y = evt.clientY; return pt.matrixTransform(svg.getScreenCTM().inverse()); }
+function initMapInteraction(){
+  const svg = $('map'); svg.style.touchAction = 'none'; svg.style.cursor = 'move';
+  svg.addEventListener('pointerdown', ev => {
+    const p = svgPoint(ev), G = graph(); let best = null, bd = 18*(VIEW.vb.w/1000);
+    for (const n of G.nodes){ const [x,y] = posOf(n), d = Math.hypot(x-p.x, y-p.y); if (d < bd){ bd = d; best = n; } }
+    VIEW.drag = best ? {node: best.id} : {pan: true, x: ev.clientX, y: ev.clientY, vb: Object.assign({}, VIEW.vb)};
+    svg.setPointerCapture(ev.pointerId); svg.style.cursor = best ? 'grabbing' : 'grabbing';
+  });
+  svg.addEventListener('pointermove', ev => {
+    const d = VIEW.drag; if (!d) return;
+    if (d.node){ const p = svgPoint(ev); VIEW.layout[d.node] = {x: p.x/MAPW, y: p.y/MAPH}; drawMap(lastLoad); }
+    else { const k = VIEW.vb.w / svg.clientWidth; VIEW.vb.x = d.vb.x - (ev.clientX-d.x)*k; VIEW.vb.y = d.vb.y - (ev.clientY-d.y)*k;
+           svg.setAttribute('viewBox', [VIEW.vb.x, VIEW.vb.y, VIEW.vb.w, VIEW.vb.h].join(' ')); }
+  });
+  const end = () => { if (VIEW.drag && VIEW.drag.node) saveLayout(); VIEW.drag = null; svg.style.cursor = 'move'; };
+  svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
+  svg.addEventListener('wheel', ev => { ev.preventDefault(); const p = svgPoint(ev), f = ev.deltaY > 0 ? 1.15 : 1/1.15;
+    VIEW.vb = {x: p.x-(p.x-VIEW.vb.x)*f, y: p.y-(p.y-VIEW.vb.y)*f, w: VIEW.vb.w*f, h: VIEW.vb.h*f};
+    svg.setAttribute('viewBox', [VIEW.vb.x, VIEW.vb.y, VIEW.vb.w, VIEW.vb.h].join(' ')); }, {passive:false});
+  $('mapReset').onclick = () => { VIEW.layout = {}; saveLayout(); VIEW.vb = null; drawMap(lastLoad); };
+  $('mapFit').onclick = () => { VIEW.vb = null; drawMap(lastLoad); };
+  $('mapSrc').querySelectorAll('button').forEach(b => b.onclick = () => {
+    $('mapSrc').querySelectorAll('button').forEach(x=>x.classList.toggle('on', x===b));
+    VIEW.src = b.dataset.v; try { localStorage.setItem('ddos-graph', VIEW.src); } catch(e){}
+    if (VIEW.src === 'onos') pollOnos(); else drawMap(lastLoad); });
+  let saved = null; try { saved = localStorage.getItem('ddos-graph'); } catch(e){}
+  if (saved === 'onos') $('mapSrc').querySelector('[data-v="onos"]').click();
 }
 function linkBps(l, load){
   const i = k => (k==null ? 0 : (load.inp[k]||0)), o = k => (k==null ? 0 : (load.out[k]||0));
@@ -559,6 +787,175 @@ function drawTalkers(pairs){
 }
 function redraw(){ if(!topo) return; drawMap(lastLoad); drawSrcChart(); drawEntChart(); drawUsers(); }
 
+
+// ------------------------------------------------------------------ tabs
+let TAB = 'dash';
+function showTab(t){
+  TAB = t; document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on', b.dataset.t===t));
+  document.querySelectorAll('.tabpane').forEach(p=>p.classList.toggle('on', p.id==='tab-'+t));
+  if (location.hash !== '#'+t) history.replaceState(null, '', location.pathname+location.search+'#'+t);
+  if (t==='dash') redraw(); if (t==='intents') pollIntents(); if (t==='flow') drawFlow(); if (t==='papers') drawPapers();
+}
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>showTab(b.dataset.t));
+
+// ------------------------------------------------------------------ intents tab
+const INT = {list:null, at:0, err:''};
+async function getIntents(){
+  if (SRC.mode === 'replay'){ for (let i = (replayFrame(), SRC.rp.i); i >= 0; i--){ const o = SRC.rp.frames[i].onos; if (o && o.intents) return o.intents.intents || []; } throw new Error('not in this recording'); }
+  const base = SRC.mode === 'local' ? 'http://'+host+':'+topo.control_port : SRC.api;
+  return (await getJSON(base+'/proxy/onos/intents')).intents || [];
+}
+async function pollIntents(){
+  if (TAB !== 'intents') return;
+  try { INT.list = await getIntents(); INT.at = Date.now()/1000; INT.err = ''; } catch(e){ INT.err = String(e.message||e); }
+  drawIntents();
+}
+function hostName(res){ const mac = String(res).split('/')[0].toLowerCase(); const n = topo.nodes.find(n=>n.mac && n.mac.toLowerCase()===mac); return n ? n.id : res; }
+function drawIntents(){
+  if (!INT.list){ $('intTbl').innerHTML = `<tr><td colspan="6" class="empty">${INT.err ? 'ONOS intents not available ('+INT.err+') - needs the live demo, or a recording that includes them.' : 'Loading…'}</td></tr>`; return; }
+  const L = INT.list, st = {}; L.forEach(i=>{ st[i.state] = (st[i.state]||0)+1; });
+  const p2p = L.filter(i=>i.type==='PointToPointIntent').length;
+  const tile = (k,v,c) => `<div class="kpi"><span>${k}</span><b style="${c?'color:'+c:''}">${v}</b></div>`;
+  $('intKpis').style.gridTemplateColumns = 'repeat(5,minmax(0,1fr))';
+  $('intKpis').innerHTML = tile('Intents', L.length) + tile('Installed', st.INSTALLED||0, css('--ok')) + tile('Withdrawn (blocked)', (st.WITHDRAWN||0)+(st.WITHDRAWING||0), (st.WITHDRAWN||st.WITHDRAWING)?css('--warn'):'') +
+    tile('Redirects (PointToPoint)', p2p, p2p?css('--srv'):'') + tile('Other states', L.length-(st.INSTALLED||0)-(st.WITHDRAWN||0)-(st.WITHDRAWING||0));
+  $('intAt').textContent = 'updated '+hhmmss(INT.at)+(SRC.mode==='replay'?' (recorded)':'');
+  const f = ($('intFilter').value||'').toLowerCase(), srvName = 'srv';
+  const rkey = {}; if (ctl && ctl.blocked) for (const [h,b] of Object.entries(ctl.blocked)) if (b.redirect_key) rkey[String(b.redirect_key)] = h;
+  const rows = L.map(i=>{
+      let ends = (i.resources||[]).map(hostName).filter(e=>nodeById[e]);
+      if (i.type==='PointToPointIntent') ends = rkey[String(i.key)] ? [rkey[String(i.key)], 'hpot'] : [];
+      return {i, ends, text:[i.state,i.type,i.key,i.appId,...ends].join(' ').toLowerCase()}; })
+    .filter(r=>!f || r.text.includes(f) || r.ends.some(e=>(nodeById[e]||{}).ip===f))
+    .sort((a,b)=> (a.i.state==='INSTALLED') - (b.i.state==='INSTALLED') || (b.i.type==='PointToPointIntent') - (a.i.type==='PointToPointIntent') || (b.ends.includes(srvName)) - (a.ends.includes(srvName)));
+  const tag = s => s==='INSTALLED' ? 'ok' : (s||'').startsWith('WITHDRAW') ? 'blk' : 'att';
+  const meaning = r => { const i = r.i, a = r.ends.find(e=>(nodeById[e]||{}).kind==='attacker');
+    if (i.type==='PointToPointIntent') return 'redirect: attacker traffic rewritten to the honeypot';
+    if ((i.state||'').startsWith('WITHDRAW')) return (a?a+' ':'')+'cut off: no rules, packets dropped at the first switch';
+    if (r.ends.includes(srvName)) return 'connectivity to the web server';
+    return 'connectivity'; };
+  $('intTbl').innerHTML = rows.length ? rows.slice(0,200).map(r=>`<tr><td><span class="tag ${tag(r.i.state)}">${r.i.state}</span></td><td>${r.i.type.replace('Intent','')}</td>
+    <td>${r.ends.map(e=>{ const k=(nodeById[e]||{}).kind; return `<span class="tag ${k==='attacker'?'att':k==='server'?'srv':'user'}">${e}</span>`; }).join(r.i.type==='PointToPointIntent' ? ' → ' : ' ↔ ') || '<span style="color:var(--muted)">(switch ports)</span>'}</td>
+    <td style="color:var(--muted)">${(r.i.appId||'').replace('org.onosproject.','')}</td><td style="color:var(--muted)">${r.i.key}</td><td>${meaning(r)}</td></tr>`).join('')
+    : '<tr><td colspan="6" class="empty">No intents match.</td></tr>';
+}
+$('intFilter').oninput = drawIntents;
+
+// ------------------------------------------------------------------ "how detection works" tab
+function drawFlow(){
+  if (TAB !== 'flow') return;
+  const d = det.capture || det.onos, L = d && d.last;
+  if (!L){ $('flowHead').textContent = 'Waiting for the detector (needs the live demo or a recording made after this update)…'; return; }
+  const now = Date.now()/1000, dT = d.meta.dT || 4, learning = L.phase !== 'test', sus = L.suspicious;
+  $('flowHead').innerHTML = `${d.meta.source === 'capture' ? 'Packet-capture' : 'ONOS-statistics'} detector · window ending <b>${hhmmss(L.t)}</b> (ΔT = ${dT} s, next in ${Math.max(0, dT-(now-L.t)).toFixed(1)} s) · ${L.packets} packets, ${L.conns.length} connections · `+
+    (learning ? `<span class="tag blk">learning ${L.EV.length}/${L.N}</span>` : sus ? '<span class="tag att">SUSPICIOUS</span>' : '<span class="tag ok">normal</span>');
+  const box = (n, t, sub, v, cls) => `<div class="mod ${cls}"><span>Module ${n}</span><b>${t}</b><div class="v">${v}</div><span>${sub}</span></div>`;
+  $('pipe').innerHTML =
+    box(1,'Connections','IP pairs this window', L.conns.length, 'act') +
+    box(2,'Entropy check', learning ? 'learning: no decision yet' : 'E < δ ?', fmtNum(L.E,3)+(learning?'':(sus?' < ':' ≥ ')+fmtNum(L.delta,3)), learning?'skip':sus?'hot':'act') +
+    box(3,'Attack connections','P > S ?', sus ? L.alerts.length+' > S' : '–', sus?'hot':'skip') +
+    box(4,'Alerts','to log, dashboard, prevention', sus ? L.alerts.length : 0, sus && L.alerts.length?'hot':'skip') +
+    box(5,'Update thresholds', learning?'collecting normal windows':'only if not suspicious', learning ? L.EV.length+'/'+L.N : sus ? 'skipped' : 'δ='+fmtNum(L.delta,2), sus?'skip':'act');
+  // module 1
+  const nm = ip => `<span class="tag ${kindOf(ip)==='attacker'?'att':kindOf(ip)==='server'?'srv':'user'}">${nameOf(ip)}</span>`;
+  $('m1').innerHTML = L.conns.length ? L.conns.slice(0,10).map(c=>`<tr><td>${nm(c[0])} → ${nm(c[1])}</td><td class="num">${c[2]}</td><td class="num">${c[3]}</td><td class="num"><b>${c[2]+c[3]}</b></td></tr>`).join('') : '<tr><td colspan="4" class="empty">No packets in this window.</td></tr>';
+  // module 2
+  const sc = Object.entries(L.src_count).sort((a,b)=>b[1]-a[1]), tot = sc.reduce((a,x)=>a+x[1],0) || 1;
+  let H = 0; sc.forEach(([,c])=>{ const p = c/tot; H -= p*Math.log2(p); });
+  $('m2bars').innerHTML = sc.map(([ip,c])=>`<div class="barrow"><span>${nm(ip)}</span><div class="bar" style="width:${(100*c/tot).toFixed(1)}%;background:${COLOR(kindOf(ip)==='other'?'switch':kindOf(ip))}"></div><span class="num">${(100*c/tot).toFixed(1)} %</span></div>`).join('');
+  $('m2calc').innerHTML = `H = −Σ p·log₂p = ${H.toFixed(3)} bits<br>|A| = ${sc.length} sources → log₂|A| = ${sc.length>1?Math.log2(sc.length).toFixed(3):'–'}<br>E = H / log₂|A| = <b>${fmtNum(L.E,3)}</b>`+
+    (learning ? ' (learning)' : `  ${sus?'<':'≥'}  δ = ${fmtNum(L.delta,3)}  ⇒  <b style="color:${sus?css('--att'):css('--ok')}">${sus?'suspicious':'normal'}</b>`);
+  // modules 3-4
+  const mx = Math.max(L.S||0, ...L.conns.map(c=>c[2]+c[3]), 1);
+  $('m3bars').innerHTML = (L.S!=null ? `<div class="barrow"><span style="color:var(--muted)">limit S</span><div style="position:relative;height:16px"><div style="position:absolute;left:${(100*L.S/mx).toFixed(1)}%;top:-2px;bottom:-2px;border-left:2px dashed var(--ink)"></div></div><span class="num">${fmtNum(L.S,1)}</span></div>` : '') +
+    L.conns.slice(0,8).map(c=>{ const P = c[2]+c[3], over = L.S!=null && P > L.S; return `<div class="barrow"><span>${nm(c[0]===topo.server_ip?c[1]:c[0])}</span><div class="bar" style="width:${(100*P/mx).toFixed(1)}%;background:${over&&sus?css('--att'):css('--idle')}"></div><span class="num">${P}</span></div>`; }).join('');
+  $('m4').innerHTML = sus ? (L.alerts.length ? L.alerts.map(a=>`ALERT ${nameOf(a[0])} → ${nameOf(a[1])}: ${a[2]} packets &gt; S = ${fmtNum(L.S,1)}`).join('<br>') : 'Suspicious, but no connection above S (no alert).')
+                          : 'Window not suspicious: modules 3 and 4 are skipped.';
+  // module 5
+  const ev = L.EV, svg = $('m5svg'); let g = '';
+  if (ev.length){
+    const vals = ev.concat(L.delta==null?[]:[L.delta]).concat(L.M==null?[]:[L.M]);
+    let lo = Math.min(...vals), hi = Math.max(...vals); const pad = Math.max(0.01, (hi-lo)*0.25); lo -= pad; hi += pad;
+    const X = i => 40 + i*(540/Math.max(1,ev.length-1)), Y = v => 125 - (v-lo)/(hi-lo)*110;
+    g += `<line x1="40" x2="580" y1="${Y(hi)}" y2="${Y(hi)}" stroke="${css('--grid')}"/><line x1="40" x2="580" y1="${Y(lo)}" y2="${Y(lo)}" stroke="${css('--grid')}"/>`;
+    g += `<text x="0" y="${Y(hi)+4}" font-size="11" fill="${css('--muted')}">${hi.toFixed(3)}</text><text x="0" y="${Y(lo)+4}" font-size="11" fill="${css('--muted')}">${lo.toFixed(3)}</text>`;
+    if (L.M!=null) g += `<line x1="40" x2="580" y1="${Y(L.M)}" y2="${Y(L.M)}" stroke="${css('--ok')}" stroke-dasharray="4 3"/><text x="44" y="${Y(L.M)-5}" font-size="11" fill="${css('--ok')}">M (mean)</text>`;
+    if (L.delta!=null) g += `<line x1="40" x2="580" y1="${Y(L.delta)}" y2="${Y(L.delta)}" stroke="${css('--att')}" stroke-dasharray="6 3"/><text x="580" y="${Y(L.delta)+13}" font-size="11" text-anchor="end" fill="${css('--att')}">δ = M − k·σ</text>`;
+    g += `<polyline fill="none" stroke="${css('--user')}" stroke-width="2" points="${ev.map((v,i)=>X(i)+','+Y(v)).join(' ')}"/>` + ev.map((v,i)=>`<circle cx="${X(i)}" cy="${Y(v)}" r="2.5" fill="${css('--user')}"/>`).join('');
+    g += `<text x="40" y="146" font-size="11" fill="${css('--muted')}">entropy of the last ${ev.length} normal windows (EV), oldest → newest (y-axis zoomed)</text>`;
+  }
+  svg.innerHTML = g;
+  $('m5calc').innerHTML = L.M==null ? 'Collecting the first '+L.N+' windows…' :
+    `M = ${L.M.toFixed(3)}, σ = ${fmtNum(L.sigma,4)}, k = ${L.k}  ⇒  δ = M − k·σ = <b>${fmtNum(L.delta,3)}</b><br>R = ${fmtNum(L.R,1)}, d = ${fmtNum(L.d,2)}, j = ${L.j}  ⇒  S = R + j·d = <b>${fmtNum(L.S,1)}</b>`+
+    (L.delta!=null && L.delta < 0.3 ? `<br><span style="color:var(--att)">δ is very low: unflagged attack or pingall windows were learned as normal (threshold poisoning).</span>` : '');
+}
+
+// ------------------------------------------------------------------ papers tab
+const PCAT = {base:['Base papers','#ff5d73'], mit:['MIT','#ffb020'], detect:['Detection & attacks','#4ea1ff'], sdn:['SDN defence','#3ddc97'], pdp:['Programmable switches','#b388ff'], bg:['SDN / IBN background','#7d8a99'], data:['Datasets & topology','#2ec4b6']};
+const PAPERS = [
+ {s:'Tsobdjou 2022', y:2022, c:'base', read:true, t:'An Online Entropy-Based DDoS Flooding Attack Detection System With Dynamic Threshold', v:'IEEE TNSM 19(2)', u:'https://doi.org/10.1109/TNSM.2022.3142254', use:'Primary paper: the five detection modules and the k / j / ΔT experiments.'},
+ {s:'Hyder 2021', y:2021, c:'base', read:true, t:'Towards Crossfire DDoS Attack Protection Using Intent-Based Moving Target Defense over SDN', v:'IEEE Access 9', u:'https://doi.org/10.1109/ACCESS.2021.3103845', use:'Secondary paper: intent-based redirect on ONOS (our Auto redirect).'},
+ {s:'Kandula 2005', y:2005, c:'mit', t:'Botz-4-Sale: Surviving Organized DDoS Attacks That Mimic Flash Crowds', v:'NSDI (MIT CSAIL)', u:'https://www.usenix.org/conference/nsdi-05/botz-4-sale-surviving-organized-ddos-attacks-mimic-flash-crowds', use:'Limitation slide: attacks that look like real users.'},
+ {s:'Walfish 2006', y:2006, c:'mit', t:'DDoS Defense by Offense (Speak-up)', v:'ACM SIGCOMM (MIT)', u:'https://doi.org/10.1145/1159913.1159948', use:'A different defence idea for related work.'},
+ {s:'Lippmann 2000', y:2000, c:'mit', t:'The 1999 DARPA Off-line Intrusion Detection Evaluation', v:'Computer Networks (MIT Lincoln Lab)', u:'https://doi.org/10.1016/S1389-1286%2800%2900139-0', use:'Origin of the LLDOS evaluation data used in detection research.'},
+ {s:'Mirkovic 2004', y:2004, c:'detect', t:'A Taxonomy of DDoS Attack and DDoS Defense Mechanisms', v:'ACM CCR', u:'https://doi.org/10.1145/997150.997156', use:'WHAT slide: attack and defence types.'},
+ {s:'Lakhina 2005', y:2005, c:'detect', t:'Mining Anomalies Using Traffic Feature Distributions', v:'ACM SIGCOMM', u:'https://doi.org/10.1145/1080091.1080118', use:'Roots of entropy-based anomaly detection.'},
+ {s:'Kang 2013', y:2013, c:'detect', t:'The Crossfire Attack', v:'IEEE S&P', u:'https://doi.org/10.1109/SP.2013.19', use:'The attack Hyder & Fatima defend against.'},
+ {s:'Antonakakis 2017', y:2017, c:'detect', t:'Understanding the Mirai Botnet', v:'USENIX Security', u:'https://www.usenix.org/conference/usenixsecurity17/technical-sessions/presentation/antonakakis', use:'WHY slide: real botnet scale.'},
+ {s:'Mousavi 2015', y:2015, c:'detect', t:'Early Detection of DDoS Attacks against SDN Controllers', v:'ICNC', u:'https://doi.org/10.1109/ICCNC.2015.7069319', use:'Earlier candidate: destination-IP entropy in SDN.'},
+ {s:'Braga 2010', y:2010, c:'sdn', t:'Lightweight DDoS Flooding Attack Detection Using NOX/OpenFlow', v:'IEEE LCN', u:'https://doi.org/10.1109/LCN.2010.5735752', use:'Early detection from OpenFlow flow statistics (our ONOS detector idea).'},
+ {s:'Shin 2013', y:2013, c:'sdn', t:'AVANT-GUARD: Scalable and Vigilant Switch Flow Management in SDN', v:'ACM CCS', u:'https://doi.org/10.1145/2508859.2516684', use:'Protecting the controller from SYN floods.'},
+ {s:'Giotis 2014', y:2014, c:'sdn', t:'Combining OpenFlow and sFlow for an Effective and Scalable Anomaly Detection and Mitigation Mechanism', v:'Computer Networks', u:'https://doi.org/10.1016/j.bjp.2013.10.014', use:'sFlow monitoring + OpenFlow mitigation (our sFlow-RT side).'},
+ {s:'Wang 2015', y:2015, c:'sdn', t:'FloodGuard: A DoS Attack Prevention Extension in SDN', v:'IEEE/IFIP DSN', u:'https://doi.org/10.1109/DSN.2015.27', use:'Controller-side flood prevention.'},
+ {s:'Fayaz 2015', y:2015, c:'sdn', t:'Bohatei: Flexible and Elastic DDoS Defense', v:'USENIX Security (CMU)', u:'https://usenix.org/conference/usenixsecurity15/technical-sessions/presentation/fayaz', use:'SDN + NFV defence at ISP scale.'},
+ {s:'Yan 2016', y:2016, c:'sdn', t:'SDN and DDoS Attacks in Cloud Computing Environments: A Survey', v:'IEEE COMST', u:'https://doi.org/10.1109/COMST.2015.2487361', use:'Survey for the WHY-SDN slide.'},
+ {s:'Kumar 2018', y:2018, c:'sdn', t:'SAFETY: Early Detection and Mitigation of TCP SYN Flood Utilizing Entropy in SDN', v:'IEEE TNSM', u:'https://doi.org/10.1109/TNSM.2018.2861741', use:'Closest related work: entropy + SDN for SYN floods.'},
+ {s:'Yungaicela-Naula 2023', y:2023, c:'sdn', t:'Physical Assessment of an SDN-Based Security Framework for DDoS Attack Mitigation', v:'IEEE Access', u:'https://doi.org/10.1109/ACCESS.2023.3274577', use:'ONOS detect → block → recover on real hardware; metrics we borrow.'},
+ {s:'Zhang 2020', y:2020, c:'pdp', t:'Poseidon: Mitigating Volumetric DDoS Attacks with Programmable Switches', v:'NDSS', u:'https://doi.org/10.14722/ndss.2020.24007', use:'State of the art: defence inside the switch.'},
+ {s:'Liu 2021', y:2021, c:'pdp', t:'Jaqen: Switch-Native Detection and Mitigation of Volumetric DDoS', v:'USENIX Security', u:'https://www.usenix.org/conference/usenixsecurity21/presentation/liu-zaoxing', use:'State of the art: line-rate defence in programmable switches.'},
+ {s:'McKeown 2008', y:2008, c:'bg', t:'OpenFlow: Enabling Innovation in Campus Networks', v:'ACM CCR', u:'https://doi.org/10.1145/1355734.1355746', use:'WHAT slide: OpenFlow.'},
+ {s:'Lantz 2010', y:2010, c:'bg', t:'A Network in a Laptop: Rapid Prototyping for SDN (Mininet)', v:'ACM HotNets', u:'https://doi.org/10.1145/1868447.1868466', use:'Our emulator.'},
+ {s:'Berde 2014', y:2014, c:'bg', t:'ONOS: Towards an Open, Distributed SDN OS', v:'ACM HotSDN', u:'https://doi.org/10.1145/2620728.2620744', use:'Our controller.'},
+ {s:'Kreutz 2015', y:2015, c:'bg', t:'Software-Defined Networking: A Comprehensive Survey', v:'Proc. IEEE', u:'https://doi.org/10.1109/JPROC.2014.2371999', use:'WHAT / WHY of SDN.'},
+ {s:'RFC 9315 (2022)', y:2022, c:'bg', t:'Intent-Based Networking - Concepts and Definitions', v:'IETF RFC', u:'https://doi.org/10.17487/RFC9315', use:'Definition of intents for the IBN slide.'},
+ {s:'Knight 2011', y:2011, c:'data', t:'The Internet Topology Zoo', v:'IEEE JSAC', u:'https://doi.org/10.1109/JSAC.2011.111002', use:'Source of our AT&T topology.'},
+ {s:'Sharafaldin 2019', y:2019, c:'data', t:'Developing Realistic DDoS Attack Dataset and Taxonomy (CIC-DDoS2019)', v:'IEEE ICCST', u:'https://doi.org/10.1109/CCST.2019.8888419', use:'Public DDoS dataset for future evaluation.'},
+];
+let PSEL = 'all';
+function drawPapers(){
+  const cats = Object.keys(PCAT), LS = 48, lane = c => 34 + cats.indexOf(c)*LS, y0 = 1998, y1 = 2024, X = y => 190 + (y-y0)/(y1-y0)*960;
+  let g = '';
+  cats.forEach(c=>{ g += `<text x="6" y="${lane(c)+4}" font-size="12.5" fill="${PCAT[c][1]}" font-weight="600">${PCAT[c][0]}</text><line x1="190" x2="1160" y1="${lane(c)}" y2="${lane(c)}" stroke="${css('--grid')}"/>`; });
+  for (let y = 2000; y <= 2024; y += 4) g += `<text x="${X(y)}" y="${lane(cats[cats.length-1])+36}" font-size="11.5" text-anchor="middle" fill="${css('--muted')}">${y}</text>`;
+  // greedy placement: each paper takes the first of three rows in its lane where its dot and label fit
+  for (const c of cats){
+    const items = PAPERS.filter(p=>p.c===c).sort((a,b)=>a.y-b.y || a.s.localeCompare(b.s)), slots = [0, -16, 16], end = [-1e9, -1e9, -1e9];
+    for (const p of items){
+      const x = X(p.y), r = p.c==='base'?9:6, label = p.s.replace(/ \d{4}$/,'').replace(/ \(\d{4}\)$/,''), w = label.length*6.4 + r + 6;
+      let k = slots.findIndex((_,i)=>x - r - 4 > end[i]); if (k < 0) k = end.indexOf(Math.min(...end));
+      end[k] = x + w; const y = lane(c) + slots[k];
+      g += `<a href="${p.u}" target="_blank" rel="noopener"><circle cx="${x}" cy="${y}" r="${r}" fill="${PCAT[p.c][1]}" stroke="${css('--card')}" stroke-width="1.5"><title>${p.s}: ${p.t} (${p.v})</title></circle>
+            <text x="${x+w > 1195 ? x-r-3 : x+r+3}" y="${y+4}" font-size="11" text-anchor="${x+w > 1195 ? 'end' : 'start'}" fill="${css('--ink')}">${label}</text></a>`;
+    }
+  }
+  $('ptime').innerHTML = g;
+  $('pBase1').innerHTML = `<h2>Base paper 1 · detection</h2><div class="pcard" style="margin-top:6px"><h3><a href="https://doi.org/10.1109/TNSM.2022.3142254" target="_blank">Tsobdjou, Pierre &amp; Quintero 2022</a></h3><div class="meta">IEEE Transactions on Network and Service Management 19(2) · read in full</div>
+    <p><b>Idea:</b> an online detector with five modules: connections, normalised source-IP entropy, attack connections (P &gt; S), alerts, and thresholds that keep adapting (Chebyshev: δ = M − kσ, S = R + jd).</p>
+    <p><b>Their setup:</b> GNS3; legitimate httperf traffic, hping3 ICMP and SYN floods; N = 20, ΔT = 4 s, k = 12, j = 5; also the CICIDS2017 dataset.</p>
+    <p><b>Their result (SYN flood):</b> detection rate 100 %, false positives 0 %, precision 100 %, accuracy 100 %, detection delay 7.89 s.</p>
+    <p><b>Here:</b> <a href="#flow">How detection works</a> runs these modules live; the entropy chart and alerts on the <a href="#dash">dashboard</a>; <code>analyze_detection.py</code> redraws their k / j / ΔT figures.</p></div>`;
+  $('pBase2').innerHTML = `<h2>Base paper 2 · prevention with intents</h2><div class="pcard" style="margin-top:6px"><h3><a href="https://doi.org/10.1109/ACCESS.2021.3103845" target="_blank">Hyder &amp; Fatima 2021</a></h3><div class="meta">IEEE Access 9 · read in full</div>
+    <p><b>Idea:</b> protect against Crossfire link-flooding DDoS with intent-based moving target defence: intents sent to ONOS over its REST API redirect traffic from the real host to a shadow host; a second method redirects DNS traffic to another port.</p>
+    <p><b>Their setup:</b> Mininet with a 3-node ONOS cluster; sFlow-RT and Wireshark to watch traffic.</p>
+    <p><b>Their result:</b> traffic was redirected as intended; ONOS used 20-30 % CPU on the cluster, up to about 80 % with a single controller. They define defender-cost metrics (intent-to-rule time, extra hops, extra delay) without reporting values.</p>
+    <p><b>Here:</b> <a href="#dash">Auto redirect</a> (PointToPointIntent to the honeypot) and Auto block; the <a href="#intents">Intents</a> tab shows them; the ONOS time column measures their intent-to-rule metric.</p></div>`;
+  $('pCat').innerHTML = `<button data-c="all" class="${PSEL==='all'?'on':''}">All (${PAPERS.length})</button>` + cats.map(c=>`<button data-c="${c}" class="${PSEL===c?'on':''}">${PCAT[c][0]}</button>`).join('');
+  $('pCat').querySelectorAll('button').forEach(b=>b.onclick=()=>{ PSEL = b.dataset.c; drawPapers(); });
+  $('pGrid').innerHTML = PAPERS.filter(p=>PSEL==='all'||p.c===PSEL).sort((a,b)=>b.y-a.y).map(p=>`<div class="pcard" style="border-left:4px solid ${PCAT[p.c][1]}">
+    <h3><a href="${p.u}" target="_blank" rel="noopener">${p.t}</a></h3><div class="meta">${p.s} · ${p.v} · ${PCAT[p.c][0]}${p.read?'':' · not read in full'}</div><p>${p.use}</p></div>`).join('');
+}
+document.addEventListener('click', e => { const a = e.target.closest('a[href^="#"]'); if (a){ e.preventDefault(); showTab(a.getAttribute('href').slice(1)); } });
+
 // ------------------------------------------------------------------ start
 async function start(){
   if (!(await chooseSource())) return;
@@ -569,8 +966,12 @@ async function start(){
   topo.nodes.filter(n=>n.kind!=='switch').forEach(h=>{ const l = topo.links.find(l=>l.a===h.id||l.b===h.id); if(l) h.sw = l.a===h.id ? l.b : l.a; });
   $('topoName').textContent = topo.name+' · '+topo.nodes.filter(n=>n.kind==='switch').length+' switches · server '+topo.server_ip;
   $('samp').textContent = topo.sampling;
+  loadLayout(); initMapInteraction();
   drawMap(null);
-  pollSflow(); pollDetectors(); pollCtl();
+  pollSflow(); pollDetectors(); pollCtl(); setInterval(pollOnos, 5000);
+  setInterval(pollIntents, 3000); setInterval(drawFlow, 1000);
+  const h = location.hash.slice(1); if (['intents','flow','papers'].includes(h)) showTab(h);
+  window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (['dash','intents','flow','papers'].includes(t) && t !== TAB) showTab(t); });
   setInterval(pollSflow, 1000); setInterval(pollDetectors, 2000); setInterval(pollCtl, 1000);
   window.addEventListener('resize', redraw);
 }

@@ -24,6 +24,7 @@ sFlow-RT or the detectors directly), this service also passes their data through
   GET  /proxy/sflow/<sFlow-RT REST path>   e.g. /proxy/sflow/activeflows/ALL/dd_src/json
   GET  /proxy/det/capture | /proxy/det/onos  detector status
   GET  /proxy/topo                           the dashboard's map (topo.json)
+  GET  /proxy/onos/devices | links | hosts | intents   ONOS's own view (REST, logged in)
 """
 import csv
 import json
@@ -350,6 +351,13 @@ class DemoControl:
                     if src in ctl.det_ports:
                         return self._fetch('http://127.0.0.1:%d/status' % ctl.det_ports[src])
                     return self._send(404, {'error': 'unknown detector'})
+                if p.startswith('/proxy/onos/'):
+                    what = p[len('/proxy/onos/'):].split('?')[0]
+                    if what in ('devices', 'links', 'hosts', 'intents'):
+                        js = ctl.onos.get('/' + what)
+                        return self._send(200 if js is not None else 502,
+                                          js if js is not None else {'error': 'ONOS'})
+                    return self._send(404, {'error': 'unknown'})
                 if p.startswith('/proxy/topo'):
                     try:
                         return self._send(200, None, open(ctl.topo_path, 'rb').read())
